@@ -251,6 +251,18 @@ function createGame(scoring, randomUUID, randomInt) {
             target: randomInt(scoring.margin, scoring.max - scoring.margin + 1),
           });
           break;
+        case "turn":
+          if (
+            !lead ||
+            g.phase !== "hint" ||
+            g.roundId !== a.roundId ||
+            !Number.isInteger(a.target) ||
+            a.target < scoring.margin ||
+            a.target > scoring.max - scoring.margin
+          )
+            return;
+          g.target = a.target;
+          break;
         case "hint":
           if (!lead || g.phase !== "hint") return;
           g.hint = clean(a.hint, 48);

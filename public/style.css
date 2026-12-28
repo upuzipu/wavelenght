@@ -140,7 +140,7 @@ button.primary:hover {
 header,
 #home,
 #room {
-  width: min(100% - 96px, 1248px);
+  width: min(100% - 96px, clamp(1248px, 100svh + 360px, 1780px));
   margin-inline: auto;
 }
 header {
@@ -276,10 +276,28 @@ figcaption span:last-child {
 .wheel > * {
   pointer-events: none;
 }
-#demo .handle,
-#demo .rotor {
-  pointer-events: visiblePainted;
-  cursor: pointer;
+.wheel .grip {
+  pointer-events: painted;
+  cursor: grab;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.wheel .grip:focus {
+  outline: none;
+}
+.wheel .handle.grip:focus-visible .handle-grip {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.wheel .gear-grip:focus-visible {
+  stroke: #c7ffff38;
+}
+.wheel[data-drag],
+.wheel[data-drag] .grip {
+  cursor: grabbing;
+}
+.wheel[data-busy] .grip {
+  cursor: progress;
 }
 .wheel .handle,
 .wheel .shutter,
@@ -349,6 +367,7 @@ article {
   min-width: 0;
   text-align: center;
   padding: 32px 24px;
+  --wheel-width: 100%;
 }
 article > b {
   display: block;
@@ -369,7 +388,7 @@ article p + p {
 }
 article .wheel {
   margin: 24px auto 0;
-  max-width: clamp(416px, 62vh, 568px);
+  max-width: var(--wheel-width);
 }
 article .row {
   max-width: 520px;
@@ -379,7 +398,7 @@ article .row {
 }
 article .poles {
   margin: 4px auto 24px;
-  max-width: clamp(384px, 57vh, 520px);
+  max-width: calc(var(--wheel-width) * 0.92);
 }
 article .primary {
   margin: 20px auto 0;
@@ -725,6 +744,15 @@ article > .lbi {
   border-radius: 12px;
   transition: transform 0.2s var(--ease);
 }
+@media (min-width: 861px) {
+  /* The SVG is 570 by 355. Leave space for the heading, poles and actions. */
+  article {
+    --wheel-width: clamp(452px, (100svh - 552px) * 570 / 355, 1350px);
+  }
+  article[data-phase="wait"] {
+    --wheel-width: clamp(452px, (100svh - 450px) * 570 / 355, 1350px);
+  }
+}
 @media (max-width: 1080px) {
   header,
   #home,
@@ -750,7 +778,7 @@ article > .lbi {
     padding: 16px;
   }
 }
-@media (min-width: 861px) and (max-height: 820px) {
+@media (min-width: 861px) and (max-height: 1010px) {
   body:has(#room:not([hidden])) header {
     height: 64px;
   }
@@ -761,18 +789,49 @@ article > .lbi {
     margin-bottom: 16px;
   }
   article {
-    padding: 20px;
+    padding: 16px 20px;
+    --wheel-width: clamp(400px, (100svh - 430px) * 570 / 355, 800px);
+  }
+  article[data-phase="wait"] {
+    --wheel-width: clamp(424px, (100svh - 345px) * 570 / 355, 900px);
   }
   article .wheel {
+    margin-top: 12px;
+  }
+  article > .row:not(.poles) {
     margin-top: 16px;
-    max-width: clamp(340px, 58vh, 472px);
+  }
+  article > .lbi {
+    margin-block: 16px;
   }
   article .poles {
-    margin-bottom: 16px;
-    max-width: clamp(312px, 54vh, 436px);
+    margin-bottom: 12px;
   }
   article .primary {
     margin-top: 16px;
+  }
+}
+@media (min-width: 861px) and (max-height: 700px) {
+  article > b {
+    margin-bottom: 4px;
+  }
+  article h2 {
+    font-size: 24px;
+    line-height: 32px;
+  }
+  article > .row:not(.poles),
+  article .primary,
+  article p {
+    margin-top: 8px;
+  }
+  article .wheel {
+    margin-top: 8px;
+  }
+  article > .lbi {
+    margin-block: 10px;
+  }
+  article .poles {
+    margin-bottom: 8px;
   }
 }
 @media (max-width: 860px) {
@@ -894,6 +953,23 @@ article > .lbi {
   }
   article .primary {
     width: 100%;
+  }
+  article .wheel {
+    width: calc(100% + 24px);
+    max-width: none;
+    margin-inline: -12px;
+  }
+  .wheel .gear-grip {
+    stroke-width: 62;
+  }
+  .wheel .handle-grip {
+    y: -38px;
+    height: 76px;
+  }
+  article[data-phase="hint"] h2 {
+    min-height: 64px;
+    display: grid;
+    align-items: center;
   }
   article .row {
     gap: 8px;

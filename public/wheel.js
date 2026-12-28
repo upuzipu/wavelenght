@@ -98,10 +98,12 @@ function wheel({
     </g>`,
       )
       .join("")}
+    <path class="gear-grip" d="M-258 0 A258 258 0 0 1 258 0" stroke="transparent" stroke-width="48"/>
     <g class="handle" transform="rotate(${angle})">
       <circle cx="-222" r="10" fill="#204243"/>
       <rect x="-279" y="-7" width="65" height="14" rx="6" fill="${paint("lever")}" stroke="#398b89"/>
       <path d="M-272-4h52" stroke="white" stroke-opacity=".5" stroke-linecap="round"/>
+      <rect class="handle-grip" x="-284" y="-25" width="82" height="50" rx="14" fill="transparent"/>
     </g>
     ${markers.map(({ angle, color, id }) => `<g data-marker="${id}" transform="rotate(${degrees(angle)})" stroke="#101935" stroke-width="6"><path d="M0 0V-181"/><path d="M0 0V-181" stroke="${color}" stroke-width="3"/><circle cy="-181" r="6" fill="${color}" stroke-width="2"/></g>`).join("")}
     ${position == null ? "" : `<g class="arm" transform="rotate(${degrees(position)})"><path d="M-10 0 -3.2 -186 Q0 -193 3.2 -186 L10 0Z" stroke="#b12529" stroke-width="1.5" fill="${paint("blade")}"/></g>`}
@@ -117,6 +119,11 @@ function wheel({
   </svg>`;
 }
 
+function localPoint(svg, e) {
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(
+    svg.getScreenCTM().inverse(),
+  );
+}
 function bindWheel(svg, onChange) {
   const arm = svg.querySelector(".arm");
   let pointer = null;
@@ -136,14 +143,13 @@ function bindWheel(svg, onChange) {
   set(get(), false);
   function move(e) {
     if (pointer !== e.pointerId) return;
-    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      svg.getScreenCTM().inverse(),
-    );
+    const { x, y } = localPoint(svg, e);
     if (Math.hypot(x, y) < 22 || (y > 0 && Math.abs(x) < 22)) return;
     set((scoring.max * Math.atan2(Math.max(0, -y), -x)) / Math.PI);
   }
   svg.onpointerdown = (e) => {
-    if (e.button !== 0 || pointer !== null) return;
+    if (e.button !== 0 || pointer !== null || !e.isPrimary || svg.dataset.drag)
+      return;
     pointer = e.pointerId;
     svg.setPointerCapture(pointer);
     svg.classList.add("held", "pointer");
@@ -242,8 +248,22 @@ function clickSound(volume, pitch) {
 function rotate(part, angle) {
   part.setAttribute("transform", "rotate(" + angle + ")");
 }
+function angleOf(part) {
+  return part.transform.baseVal[0]?.angle ?? 0;
+}
+function setShutter(svg, angle) {
+  rotate(svg.querySelector(".shutter"), angle);
+  rotate(svg.querySelector(".handle"), angle);
+  svg.dataset.closed = String(angle === 0);
+}
+function setRotor(svg, angle) {
+  const rotor = svg.querySelector(".rotor");
+  const tooth = (n) => Math.round((n * toothCount) / 360);
+  if (tooth(angle) !== tooth(angleOf(rotor))) clickSound(0.61, 1);
+  rotate(rotor, angle);
+}
 function animatePart(svg, duration, draw) {
-  if (reducedMotion()) {
+  if (reducedMotion() || !duration) {
     draw(1);
     return Promise.resolve();
   }
@@ -260,30 +280,23 @@ function animatePart(svg, duration, draw) {
   });
 }
 async function shutter(svg, from, to) {
-  const parts = svg.querySelectorAll(".shutter,.handle");
   await animatePart(svg, (520 * Math.abs(to - from)) / 180, (t) => {
-    const angle = from + (to - from) * t * t * (3 - 2 * t);
-    for (const part of parts) rotate(part, angle);
+    setShutter(svg, from + (to - from) * t * t * (3 - 2 * t));
   });
   if (svg.isConnected) clickSound(1.3, to === 0 ? 0.55 : 0.65);
 }
-async function spinDisk(svg) {
-  const rotor = svg.querySelector(".rotor");
-  let previous = 0;
-  await animatePart(svg, 1680, (t) => {
-    const turns = 1 - (1 - t) ** 2.5;
-    rotate(rotor, turns * 360);
-    const tooth = Math.floor(turns * toothCount);
-    if (tooth !== previous) clickSound(0.73 - 0.26 * t, 1.1 - 0.18 * t);
-    previous = tooth;
+async function spinDisk(svg, from, direction) {
+  await animatePart(svg, 1450, (t) => {
+    setRotor(svg, from + direction * 360 * (1 - (1 - t) ** 2.5));
   });
 }
 async function moveWheel(svg, old, spinning) {
   if (!old || reducedMotion()) return;
-  const start = old.querySelector(".shutter").transform.baseVal[0].angle;
+  const start = angleOf(old.querySelector(".shutter"));
   const end = svg.dataset.closed === "true" ? 0 : 180;
   const button = svg.closest("article")?.querySelector(".primary");
-  if (spinning && button) button.disabled = true;
+  svg.dataset.busy = "true";
+  if (button) button.disabled = true;
   if (start > 0 && (!end || spinning)) {
     // When closing, keep the old face in place until the screen covers it.
     const fan = old.querySelector(".fan");
@@ -296,11 +309,205 @@ async function moveWheel(svg, old, spinning) {
     if (next) next.style.display = "";
   }
   if (spinning) {
-    for (const part of svg.querySelectorAll(".shutter,.handle"))
-      rotate(part, 0);
-    await spinDisk(svg);
+    setShutter(svg, 0);
+    await spinDisk(
+      svg,
+      angleOf(old.querySelector(".rotor")),
+      old.spinDirection || 1,
+    );
   }
   if (end && (spinning || start !== end))
     await shutter(svg, spinning ? 0 : start, end);
   if (button) button.disabled = false;
+  delete svg.dataset.busy;
+}
+
+// Keep the two mechanical grips separate from the red needle. Only capture a
+// pointer that starts on the corresponding grip, even if it then leaves the SVG.
+function bindMechanism(svg, { target, startSpin, onTurn, onCover } = {}) {
+  const lever = svg.querySelector(".handle");
+  const rim = svg.querySelector(".gear-grip");
+  const rotor = svg.querySelector(".rotor");
+  const fan = svg.querySelector(".fan");
+  const slider = svg.getAttribute("role") === "slider";
+  const canTurn = !!(startSpin || onTurn || slider);
+  if (canTurn && fan) {
+    fan.id = svg.closest("#demo") ? "demoSector" : "roomSector";
+    fan.insertAdjacentHTML(
+      "afterend",
+      `<use href="#${fan.id}" transform="rotate(180)"/>`,
+    );
+  }
+  const control = svg.closest("article")?.querySelector(".primary");
+  const lock = (busy) => {
+    if (busy) svg.dataset.busy = "true";
+    else delete svg.dataset.busy;
+    if (control && !slider) control.disabled = busy;
+  };
+  if (!slider) svg.setAttribute("role", "group");
+  function describe() {
+    const closed = svg.dataset.closed === "true";
+    lever.setAttribute(
+      "aria-label",
+      closed ? "Открыть мишень" : "Закрыть мишень",
+    );
+    if (!slider)
+      svg.setAttribute(
+        "aria-label",
+        closed || target == null
+          ? "Мишень скрыта"
+          : "Центр мишени в " + Math.round(target / 10) + "% от левого края",
+      );
+    onCover?.(closed);
+  }
+  describe();
+  function grip(el, name, label) {
+    el.classList.add("grip");
+    el.insertAdjacentHTML("afterbegin", "<title>" + label + "</title>");
+    if (!slider) {
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "0");
+      if (el === rim) el.setAttribute("aria-label", label);
+      el.onkeydown = (e) => {
+        if (["Enter", " "].includes(e.key)) {
+          e.preventDefault();
+          if (!e.repeat) activate(name);
+        }
+      };
+    }
+    el.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (
+        e.button !== 0 ||
+        !e.isPrimary ||
+        svg.dataset.busy ||
+        svg.dataset.drag ||
+        svg.classList.contains("held")
+      )
+        return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      svg.dataset.drag = name;
+      const origin = localPoint(svg, e);
+      const start = angleOf(el === lever ? lever : rotor);
+      const polar = ({ x, y }) => (Math.atan2(-y, -x) * 180) / Math.PI;
+      let previous = polar(origin),
+        moved = false,
+        delta = 0,
+        velocity = 0,
+        time = e.timeStamp;
+      el.onpointermove = (event) => {
+        if (event.pointerId !== e.pointerId) return;
+        const point = localPoint(svg, event);
+        if (
+          !moved &&
+          Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 4
+        )
+          return;
+        moved = true;
+        if (el === lever) {
+          // A horizontal swipe across the diameter works as well as an arc.
+          const radius = Math.max(1, Math.hypot(origin.x, origin.y));
+          const height = Math.max(0, -point.y);
+          const reach = Math.max(radius - height, Math.hypot(point.x, height));
+          const angle = (Math.acos(-point.x / reach) * 180) / Math.PI;
+          setShutter(svg, angle);
+        } else {
+          if (Math.hypot(point.x, point.y) < 40) return;
+          const angle = polar(point);
+          const change = ((angle - previous + 540) % 360) - 180;
+          velocity = change / Math.max(8, event.timeStamp - time);
+          time = event.timeStamp;
+          previous = angle;
+          delta += change;
+          turn(start, delta);
+        }
+      };
+      el.onpointerup =
+        el.onpointercancel =
+        el.onlostpointercapture =
+          (event) => {
+            if (event.pointerId !== e.pointerId) return;
+            el.onpointermove =
+              el.onpointerup =
+              el.onpointercancel =
+              el.onlostpointercapture =
+                null;
+            delete svg.dataset.drag;
+            if (event.type !== "pointerup") {
+              if (el === lever) setShutter(svg, start);
+              else turn(start, 0);
+              return;
+            }
+            if (!moved) return activate(name);
+            if (el === lever)
+              return settleCover(angleOf(lever) >= 90 ? 180 : 0);
+            if (Math.abs(delta) < 1) {
+              turn(start, 0);
+              return;
+            }
+            const speed =
+              event.timeStamp - time < 85
+                ? Math.max(-0.8, Math.min(0.8, velocity))
+                : 0;
+            settleDisk(start, delta, Math.abs(speed) > 0.22 ? speed * 135 : 0);
+          };
+    };
+  }
+  function turn(start, delta) {
+    setRotor(svg, start + delta);
+    if (fan) rotate(fan, degrees(target) + delta);
+  }
+  async function settleDisk(start, delta, glide) {
+    if (startSpin) {
+      svg.spinDirection = Math.sign(delta) || 1;
+      startSpin();
+      return;
+    }
+    lock(true);
+    // Opposite faces of the disk repeat every half turn. Settle far enough
+    // from either edge that all five scoring sectors are visible.
+    const raw = target + ((delta + glide) * scoring.max) / 180;
+    const wrapped = ((raw % scoring.max) + scoring.max) % scoring.max;
+    const next = Math.max(
+      scoring.margin,
+      Math.min(scoring.max - scoring.margin, Math.round(wrapped)),
+    );
+    const extra = glide + ((next - wrapped) * 180) / scoring.max;
+    if (Math.abs(extra) > 0.1)
+      await animatePart(svg, Math.abs(extra) > 90 ? 1050 : 280, (t) =>
+        turn(start, delta + extra * (1 - (1 - t) ** 2.4)),
+      );
+    if (!svg.isConnected) return;
+    target = next;
+    rotate(fan, degrees(target));
+    onTurn?.(target);
+    describe();
+    lock(false);
+  }
+  async function settleCover(to) {
+    lock(true);
+    await shutter(svg, angleOf(lever), to);
+    describe();
+    lock(false);
+  }
+  function activate(name) {
+    if (svg.dataset.busy || svg.dataset.drag) return;
+    if (name === "lever") settleCover(angleOf(lever) > 90 ? 0 : 180);
+    else settleDisk(angleOf(rotor), 0, 210 + Math.random() * 110);
+  }
+  grip(lever, "lever", "Потяни ручку, чтобы открыть или закрыть мишень");
+  if (canTurn) grip(rim, "disk", "Потяни за зубцы, чтобы повернуть диск");
+  if (slider) {
+    svg.setAttribute("aria-keyshortcuts", "Enter Space");
+    svg.setAttribute(
+      "aria-description",
+      "Enter крутит диск, пробел открывает и закрывает мишень.",
+    );
+    svg.addEventListener("keydown", (event) => {
+      if (!["Enter", " "].includes(event.key)) return;
+      event.preventDefault();
+      if (!event.repeat) activate(event.key === "Enter" ? "disk" : "lever");
+    });
+  }
 }

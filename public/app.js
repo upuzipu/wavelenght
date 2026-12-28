@@ -20,32 +20,13 @@ function demoScore(position) {
   if ($("demoScore").textContent !== text) $("demoScore").textContent = text;
 }
 bindWheel(demoWheel, demoScore);
-demoWheel.setAttribute("aria-keyshortcuts", "Enter");
-demoWheel.setAttribute(
-  "aria-description",
-  "Нажми Enter, чтобы прокрутить диск.",
-);
-demoWheel.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") trySpin();
+bindMechanism(demoWheel, {
+  target: demoTarget,
+  onTurn(value) {
+    demoTarget = value;
+    demoScore(Number(demoWheel.getAttribute("aria-valuenow")));
+  },
 });
-for (const part of demoWheel.querySelectorAll(".handle,.rotor")) {
-  part.insertAdjacentHTML("afterbegin", "<title>Крутить диск</title>");
-  part.onpointerdown = (e) => {
-    e.stopPropagation();
-    trySpin();
-  };
-}
-async function trySpin() {
-  if (demoWheel.dataset.busy) return;
-  demoWheel.dataset.busy = "true";
-  await shutter(demoWheel, 180, 0);
-  await spinDisk(demoWheel);
-  demoTarget = 670 + Math.floor(Math.random() * 225);
-  rotate(demoWheel.querySelector(".fan"), degrees(demoTarget));
-  await shutter(demoWheel, 0, 180);
-  demoScore(Number(demoWheel.getAttribute("aria-valuenow")));
-  delete demoWheel.dataset.busy;
-}
 const hosted = typeof Peer !== "undefined";
 const code = location.hash.slice(1);
 const record = JSON.parse(sessionStorage.getItem("room") || "null");
@@ -194,7 +175,7 @@ function board(g, admin, lead, active) {
     return (
       info +
       (lead
-        ? `<h2>Выбери полюса</h2><div class="row"><input data-label="Холодно" id="left" maxlength="22"><input data-label="Горячо" id="right" maxlength="22"></div>${wheel()}${button("Крутить шкалу", "spin()")}`
+        ? `<h2>Выбери полюса</h2><div class="row"><input data-label="Холодно" id="left" maxlength="22"><input data-label="Горячо" id="right" maxlength="22"></div>${wheel()}<p>Потяни за зубцы, чтобы раскрутить диск</p>${button("Крутить шкалу", "spin()")}`
         : "<h2>Ведущий выбирает полюса</h2>" + wheel())
     );
   const target = g.target;
@@ -219,7 +200,7 @@ function board(g, admin, lead, active) {
           : "Ждём подсказку";
   let content =
     info +
-    `<h2>${title}</h2>${wheel({ position, target, closed: !result && !(lead && g.phase === "hint"), markers, interactive: active })}
+    `<h2>${title}</h2>${wheel({ position, target, closed: !result, markers, interactive: active })}
     <div class="row poles"><strong>${esc(g.left)}</strong><strong>${esc(g.right)}</strong></div>`;
   if (result) {
     if (g.points[g.self] != null) {
@@ -326,25 +307,45 @@ socket.on("state", (g) => {
     g.votes[id] !== prev.votes[id]
   ) {
     const oldWheel = article.querySelector(".wheel");
+    article.dataset.phase = g.phase;
     article.innerHTML = board(g, admin, lead, active);
     const draft = !prev && saved?.draft;
     if (draft && draft.roundId === g.roundId && draft.phase === g.phase) {
       for (const field of article.querySelectorAll("input"))
         field.value = draft[field.id] || "";
+      if (lead && draft.open && ["hint", "guess"].includes(g.phase))
+        setShutter(article.querySelector(".wheel"), 180);
       if (active && draft.position != null)
         article
           .querySelector(".wheel")
           .setAttribute("aria-valuenow", draft.position);
     }
     setupFields(article);
-    const control = article.querySelector('[role="slider"]');
-    if (control) bindWheel(control);
+    const svg = article.querySelector(".wheel");
+    if (active || g.phase === "wait") bindWheel(svg);
+    if (g.phase === "wait") bindMechanism(svg, { target: 444 });
+    else if (lead) {
+      let seen = false;
+      bindMechanism(svg, {
+        target: g.target,
+        startSpin: g.phase === "choose" ? spin : null,
+        onTurn:
+          g.phase === "hint"
+            ? (target) => send("turn", { target, roundId: g.roundId })
+            : null,
+        onCover:
+          g.phase === "hint"
+            ? (closed) => {
+                if (!closed) seen = true;
+                article.querySelector("h2").textContent = seen
+                  ? "Дай подсказку"
+                  : "Потяни за бирюзовую ручку";
+              }
+            : null,
+      });
+    }
     if (!same)
-      moveWheel(
-        article.querySelector(".wheel"),
-        oldWheel,
-        g.phase === "hint" && prev?.phase === "choose",
-      );
+      moveWheel(svg, oldWheel, g.phase === "hint" && prev?.phase === "choose");
   }
   aside.classList.toggle("admin", admin);
   aside.innerHTML = roster(g, admin);
@@ -381,6 +382,7 @@ addEventListener("pagehide", () => {
   const draft = {
     roundId: state.roundId,
     phase: state.phase,
+    open: document.querySelector("article .wheel")?.dataset.closed === "false",
     position: document
       .querySelector("article .wheel")
       ?.getAttribute("aria-valuenow"),

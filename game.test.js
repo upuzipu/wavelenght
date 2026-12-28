@@ -19,17 +19,64 @@ test("points match all five sectors, with boundary ties going up", () => {
       assert.equal(scoring.points(500, 500 + sign * d), points);
   }
 });
-async function point(page, value) {
+async function point(page, value, radius = 156) {
   const wheel = page.locator("article .wheel");
   await wheel.scrollIntoViewIfNeeded();
-  return wheel.evaluate((svg, n) => {
-    const theta = (Math.PI * n) / 1000;
-    const { x, y } = new DOMPoint(
-      -156 * Math.cos(theta),
-      -156 * Math.sin(theta),
-    ).matrixTransform(svg.getScreenCTM());
-    return { x, y };
-  }, value);
+  return wheel.evaluate(
+    (svg, [n, r]) => {
+      const theta = (Math.PI * n) / 1000;
+      const { x, y } = new DOMPoint(
+        -r * Math.cos(theta),
+        -r * Math.sin(theta),
+      ).matrixTransform(svg.getScreenCTM());
+      return { x, y };
+    },
+    [value, radius],
+  );
+}
+async function dragPart(page, part, from, to, touch) {
+  const wheel = page.locator("article .wheel");
+  await page.waitForFunction(
+    () => !document.querySelector("article .wheel").dataset.busy,
+  );
+  const radius = part === "lever" ? 246 : 260;
+  const start = await point(page, from, radius);
+  const end = await point(page, to, radius);
+  const middle = await point(page, (from + to) / 2, radius);
+  const dispatch = (type, pt) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: pt ? [pt] : [],
+    });
+  if (touch) {
+    await dispatch("touchStart", start);
+    await dispatch("touchMove", middle);
+  } else {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x, middle.y);
+  }
+  await page.waitForFunction(
+    (part) => document.querySelector("article .wheel").dataset.drag === part,
+    part,
+  );
+  if (part === "lever") {
+    for (const selector of [".handle", ".shutter"]) {
+      const angle = await wheel
+        .locator(selector)
+        .evaluate((node) => node.transform.baseVal[0].angle);
+      assert(Math.abs(angle - 90) < 2);
+    }
+  } else assert(await wheel.locator(".rotor").getAttribute("transform"));
+  if (touch) await dispatch("touchMove", end);
+  else await page.mouse.move(end.x, end.y);
+  // Pause the finger before release to avoid adding momentum.
+  await page.waitForTimeout(120);
+  if (touch) await dispatch("touchEnd");
+  else await page.mouse.up();
+  await page.waitForFunction(
+    () => !document.querySelector("article .wheel").dataset.busy,
+  );
 }
 test("private round, pointer and touch controls, scoring and rollback", async (t) => {
   let url = process.env.GAME_URL;
@@ -44,7 +91,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     channel: "msedge",
   });
   t.after(() => browser.close());
-  const a = await browser.newPage(),
+  const a = await browser.newPage({ viewport: { width: 2560, height: 1243 } }),
     b = await browser.newPage({
       viewport: { width: 375, height: 812 },
       hasTouch: true,
@@ -99,6 +146,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   await a.click("#create");
   await enter(a, "Аня");
+  assert((await a.locator("article .wheel").boundingBox()).width > 1100);
   await click(a, "Настройки");
   await click(a, "Увеличить");
   await click(a, "Сохранить");
@@ -109,6 +157,22 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   await b.goto(a.url());
   await enter(b, "Борис");
+  const touch = await b.context().newCDPSession(b);
+  await dragPart(b, "lever", 1000, 0, touch);
+  assert.equal(
+    await b.locator("article .wheel").getAttribute("data-closed"),
+    "true",
+  );
+  await dragPart(b, "disk", 500, 600, touch);
+  await dragPart(b, "lever", 0, 1000, touch);
+  assert.equal(
+    await b.locator("article .wheel").getAttribute("aria-valuenow"),
+    "454",
+  );
+  assert.equal(
+    await b.locator("article .wheel").getAttribute("data-closed"),
+    "false",
+  );
   await c.goto(a.url());
   await enter(c, "Вера");
   async function refresh(page) {
@@ -120,12 +184,13 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   }
 
   await click(a, "Начать игру");
-  await click(a, "Крутить шкалу");
+  await a.waitForSelector("#left");
+  await dragPart(a, "disk", 500, 680);
   await b.waitForFunction(() => state.phase === "hint");
   assert.equal(await b.evaluate(() => state.target), null);
   await a.waitForFunction(() => state.phase === "hint");
-  const n = await a.evaluate(() => state.target);
-  assert(n >= 100 && n <= 900);
+  const initial = await a.evaluate(() => state.target);
+  assert(initial >= 100 && initial <= 900);
   assert.deepEqual(await a.locator("article .fan text").allTextContents(), [
     "2",
     "3",
@@ -137,19 +202,38 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     () => !document.querySelector("article .primary").disabled,
   );
   assert.equal(
-    await a.locator("article .shutter").getAttribute("transform"),
-    "rotate(180)",
+    await a.locator("article .wheel").getAttribute("data-closed"),
+    "true",
   );
+  assert((await a.locator("article .wheel").boundingBox()).width > 1000);
+  await dragPart(a, "lever", 0, 1000);
+  await dragPart(a, "disk", 500, initial > 500 ? 400 : 600);
+  await a.waitForFunction((initial) => state.target !== initial, initial);
+  const n = await a.evaluate(() => state.target);
+  assert(Math.abs(Math.abs(n - initial) - 100) <= 2);
+  await dragPart(a, "lever", 1000, 0);
+  await dragPart(a, "lever", 0, 1000);
+  assert.equal(
+    await a.locator("article .wheel").getAttribute("data-closed"),
+    "false",
+  );
+  assert.equal(await b.locator("article .grip,article .fan").count(), 0);
   assert.equal(
     await b.locator("article .shutter").getAttribute("transform"),
     "rotate(0)",
   );
   await a.fill("#hint", "Сауна");
   await refresh(a);
+  assert.equal(
+    await a.locator("article .wheel").getAttribute("data-closed"),
+    "false",
+  );
   assert.equal(await a.inputValue("#hint"), "Сауна");
   assert.equal(await a.evaluate(() => state.target), n);
   await a.waitForFunction(() => state.players.every((p) => !p.offline));
   await click(a, "Открыть голосование");
+  await a.waitForFunction(() => state.phase === "guess");
+  assert.equal(await a.locator("article .gear-grip.grip").count(), 0);
   for (const page of [b, c]) {
     await page.waitForSelector("article [role=slider]");
     assert.equal(
@@ -174,7 +258,6 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   assert.equal(await needle.getAttribute("aria-valuenow"), "0");
   await c.mouse.move(right.x, right.y + 10);
   assert.equal(await needle.getAttribute("aria-valuenow"), "1000");
-  const touch = await b.context().newCDPSession(b);
   const touchPoint = await point(b, n + (n > 500 ? -40 : 40));
   const center = await point(b, 500);
   await touch.send("Input.dispatchTouchEvent", {
@@ -329,7 +412,14 @@ test("a guest can take over without seeing other players' hidden answers", () =>
   d.send("vote", { value: 600 });
   a.send("next"); // B leads. C will take over without a copy of the target.
   b.send("spin", { left: "L", right: "R" });
+  const roundId = b.state.roundId;
+  a.send("turn", { roundId, target: 300 });
+  b.send("turn", { roundId: "old", target: 300 });
+  b.send("turn", { roundId, target: 999 });
+  assert.equal(b.state.target, 600);
   b.send("hint");
+  b.send("turn", { roundId, target: 300 });
+  assert.equal(b.state.target, 600);
   d.send("vote", { value: 560 });
   assert.equal(c.backup.game.target, null);
   assert.deepEqual(c.backup.game.votes, {});
