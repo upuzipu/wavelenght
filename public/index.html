@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>В такт — игра в ассоциации</title
+  ><link rel="stylesheet" href="./style.css" />
+  <header>
+    <a href="./" class="logo"
+      ><svg
+        width="44"
+        height="44"
+        viewBox="0 0 44 44"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="5"
+        stroke-linecap="round"
+      >
+        <path d="M4 20v6M13 13v20M22 5v34M31 11v20M40 18v7" /></svg
+      >В такт</a
+    ><button onclick="rules.showModal()">
+      <svg
+        width="21"
+        height="21"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <path d="M9 9a3 3 0 1 1 5 2q-2 1-2 3M12 16v2" /></svg
+      >Как играть
+    </button>
+  </header>
+  <main id="home">
+    <h1>На одной <em>волне</em></h1>
+    <p>Загадай ассоциацию. Смогут ли друзья попасть в цель?</p>
+    <section class="art">
+      <div class="side cold">
+        <svg viewBox="0 0 64 64">
+          <path
+            d="M32 4v56M8 18l48 28M8 46l48-28M24 10l8 8 8-8M24 54l8-8 8 8M9 28l11-3-3-11M47 50l-3-11 11-3M9 36l11 3-3 11M47 14l-3 11 11 3"
+          /></svg
+        >Холодно
+      </div>
+      <div id="demo"></div>
+      <div class="side hot">
+        <svg viewBox="0 0 64 64">
+          <path
+            d="M31 4C35 22 9 25 12 43a20 20 0 0 0 40-3q0-11-8-20 1 7-4 10Q43 14 31 4Z"
+          />
+          <path d="M32 60c-13-3-10-14 0-23 10 9 13 20 0 23Z" /></svg
+        >Горячо
+      </div>
+    </section>
+    <button
+      class="primary"
+      id="create"
+      onclick="
+        entry.showModal();
+        player.focus();
+      "
+    >
+      Создать комнату <span>→</span>
+    </button>
+    <div class="meta">
+      <svg
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+      >
+        <circle cx="9" cy="8" r="3.5" />
+        <path
+          d="M2 20v-1a7 5 0 0 1 14 0v1M15 5a3 3 0 0 1 0 6m2 4q5 0 5 5"
+        /></svg
+      >2–12 игроков <b>·</b> Вход по ссылке
+    </div>
+  </main>
+  <main hidden id="room"></main>
+  <dialog id="rules">
+    <button class="close" aria-label="Закрыть" onclick="rules.close()">
+      ×
+    </button>
+    <h2>Как играть</h2>
+    <details name="rules" open>
+      <summary>Как начать игру?</summary>
+      <p>
+        Создай комнату и отправь ссылку друзьям. Когда соберётесь, нажми «Начать
+        игру». Ведущим по очереди становится каждый игрок.
+      </p>
+    </details>
+    <details name="rules">
+      <summary>Что делает ведущий?</summary>
+      <p>
+        Придумай два полюса и запусти вращение. Только ты увидишь мишень. Если
+        она близко к «Горячо», можно подсказать «сауна». Скажи слово вслух или
+        напиши его и открой голосование.
+      </p>
+    </details>
+    <details name="rules">
+      <summary>Как поставить стрелку?</summary>
+      <p>
+        Обсудите подсказку. Потяни красную стрелку мышью или пальцем либо нажми
+        на полукруг. Можно использовать клавиши ← и →. Подтверди ответ. Мишень
+        откроется, когда ответят все.
+      </p>
+    </details>
+    <details name="rules">
+      <summary>Как считаются очки?</summary>
+      <p>
+        Синий сектор даёт 4 очка, оранжевые — 3, жёлтые — 2. За промах — 0. На
+        границе засчитывается больший результат. Ведущий получает среднее
+        количество очков игроков с округлением до целого.
+      </p>
+    </details>
+  </dialog>
+  <dialog id="entry">
+    <form id="login">
+      <button
+        type="button"
+        class="close"
+        aria-label="Закрыть"
+        onclick="entry.close()"
+      >
+        ×
+      </button>
+      <h2 id="heading">Новая комната</h2>
+      <input
+        id="player"
+        data-label="Твоё имя"
+        required
+        maxlength="20"
+        autocomplete="nickname"
+      />
+      <div id="titleField">
+        <input id="roomTitle" data-label="Название комнаты" maxlength="32" />
+      </div>
+      <button class="primary" id="enter">Создать комнату</button>
+    </form>
+  </dialog>
+  <dialog id="settings">
+    <form id="edit">
+      <button
+        type="button"
+        class="close"
+        aria-label="Закрыть"
+        onclick="settings.close()"
+      >
+        ×
+      </button>
+      <h2>Настройки</h2>
+      <input
+        required
+        maxlength="32"
+        id="newTitle"
+        data-label="Название комнаты"
+      />
+      <div class="row">
+        <span id="placeLabel">Мест в комнате</span>
+        <div class="stepper">
+          <button type="button" data-step="-1" aria-label="Уменьшить">−</button>
+          <span
+            id="places"
+            role="spinbutton"
+            aria-labelledby="placeLabel"
+            aria-valuemax="12"
+            tabindex="0"
+          ></span>
+          <button type="button" data-step="1" aria-label="Увеличить">+</button>
+        </div>
+      </div>
+      <input hidden type="number" min="2" max="12" id="capacity" />
+      <button class="primary">Сохранить</button>
+    </form>
+  </dialog>
+  <dialog id="manual">
+    <button class="close" aria-label="Закрыть" onclick="manual.close()">
+      ×
+    </button>
+    <h2>Ссылка на комнату</h2>
+    <p>Браузер заблокировал копирование. Скопируй выделенную ссылку вручную.</p>
+    <input id="manualLink" readonly aria-label="Ссылка на комнату" />
+  </dialog>
+  <dialog id="lost">
+    <h2>Связь с сервером прервалась</h2>
+    <p>Проверь подключение и попробуй войти снова.</p>
+    <button class="primary" onclick="location.reload()">Перезагрузить</button>
+  </dialog>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="./scoring.js"></script>
+  <script src="./socket.io/socket.io.js"></script>
+  <script src="./wheel.js"></script>
+  <script src="./ui.js"></script>
+  <script src="./app.js"></script>
+</html>
