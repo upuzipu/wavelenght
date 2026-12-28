@@ -99,6 +99,22 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     }),
     c = await browser.newPage();
   const errors = [];
+  const frames = [];
+  // Pages must work without the former signaling service or WebRTC.
+  if (process.env.GAME_URL) {
+    for (const page of [a, b, c]) {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "RTCPeerConnection", {
+          value: undefined,
+        });
+      });
+      page.on("websocket", (ws) => {
+        if (new URL(ws.url()).hostname !== "router.metapage.io")
+          errors.push("Unexpected socket host");
+        ws.on("framesent", ({ payload }) => frames.push(payload));
+      });
+    }
+  }
   if (url === "http://localhost/wavelenght/") {
     const path = require("node:path");
     for (const page of [a, b, c]) {
@@ -375,6 +391,21 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   assert.equal(c.url(), newLink);
   await click(c, "Настройки");
+  if (process.env.GAME_URL) {
+    const secret = new URL(newLink).hash.split(".")[1];
+    assert(frames.length > 10);
+    for (const frame of frames) {
+      assert(
+        !["Аня", "Борис", "Сауна", secret, "ticket", "votes"].some((value) =>
+          frame.includes(value),
+        ),
+      );
+      const [from, to, seq, iv, body] = JSON.parse(frame);
+      assert(from && Number.isSafeInteger(seq) && typeof to === "string");
+      assert.equal(Buffer.from(iv, "base64").length, 12);
+      assert(Buffer.from(body, "base64").length > 16);
+    }
+  }
   assert.deepEqual(errors, []);
 });
 

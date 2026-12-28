@@ -1,7 +1,6 @@
 {
   "dependencies": {
     "@fontsource-variable/manrope": "^6.0.0",
-    "peerjs": "^1.5.5",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {

@@ -27,7 +27,7 @@ bindMechanism(demoWheel, {
     demoScore(Number(demoWheel.getAttribute("aria-valuenow")));
   },
 });
-const hosted = typeof Peer !== "undefined";
+const hosted = typeof pagesSocket === "function";
 const code = location.hash.slice(1);
 const record = JSON.parse(sessionStorage.getItem("room") || "null");
 const saved = code && record?.code === code ? record : null;

@@ -9,13 +9,12 @@ for (const file of ["app.js", "ui.js", "wheel.js", "scoring.js", "style.css"])
   copy("public/" + file);
 for (const file of [
   "game.js",
+  "relay.js",
   "pages.js",
   "BENCHO-LICENSE.txt",
   "LICENSE",
-  "node_modules/peerjs/dist/peerjs.min.js",
 ])
   copy(file);
-copy("node_modules/peerjs/LICENSE", "peerjs-LICENSE.txt");
 const fonts = "node_modules/@fontsource-variable/manrope";
 copy(fonts + "/LICENSE", "manrope-LICENSE.txt");
 for (const lang of ["latin", "cyrillic"])
@@ -27,7 +26,7 @@ const html = fs
   .readFileSync("public/index.html", "utf8")
   .replace(
     '<script src="./socket.io/socket.io.js"></script>',
-    '<script src="./peerjs.min.js"></script>\n<script src="./game.js"></script>\n<script src="./pages.js"></script>',
+    '<script src="./relay.js"></script>\n<script src="./game.js"></script>\n<script src="./pages.js"></script>',
   );
 if (html.includes("socket.io") || !html.includes("./pages.js"))
   throw new Error("Missing Pages transport");
