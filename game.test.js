@@ -81,6 +81,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await a.goto(url);
   assert.equal(await a.locator("input[type=range]").count(), 0);
   await a.locator("#demo .wheel").press("End");
+  assert.equal(await a.locator("#demoScore").innerText(), "Мимо");
   assert.equal(
     await a.locator("#demo .wheel").getAttribute("aria-valuenow"),
     "1000",
@@ -91,6 +92,10 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await click(a, "Увеличить");
   await click(a, "Сохранить");
   await a.waitForFunction(() => state.limit === 9);
+  await b.goto(url);
+  assert(
+    await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
   await b.goto(a.url());
   await enter(b, "Борис");
   await c.goto(a.url());

@@ -9,15 +9,16 @@ function setupFields(parent) {
     input.setAttribute("aria-label", text);
     input.placeholder = " ";
     box.innerHTML = `<svg class="lbi-ring" aria-hidden="true"><path/><path/><path class="lbi-gap" pathLength="1"/><path class="lbi-gap" pathLength="1"/></svg>
-    <span aria-hidden="true" class="lbi-label">${[...text].map((c, i) => `<span style="--i:${i}">${c}</span>`).join("")}</span>`;
+    <span aria-hidden="true" class="lbi-label"></span>`;
+    box.querySelector(".lbi-label").textContent = text;
     box.append(input);
     const label = box.querySelector(".lbi-label");
     // Split the top stroke in two so the notch opens from the middle.
     function draw() {
       const W = box.clientWidth,
         H = box.clientHeight,
-        r = 14,
-        a = 13,
+        r = 10,
+        a = 9,
         R = W - 1,
         B = H - 1,
         mid = W / 2;
@@ -65,7 +66,7 @@ function roll(el, start, value) {
     { length: Math.max(String(start).length, String(value).length) },
     (_, p) => {
       const pos = Math.floor(start / 10 ** p);
-      return { pos, vel: 0, target: Math.floor(value / 10 ** p) };
+      return { pos, target: Math.floor(value / 10 ** p) };
     },
   );
   el.innerHTML = cols
@@ -76,27 +77,15 @@ function roll(el, start, value) {
     .join("");
   const strips = Array.from(el.querySelectorAll(".rct-strip")).reverse();
   const then = performance.now();
-  let prev = 0;
   function tick(t) {
     if (!el.isConnected || !el.contains(strips[0])) return;
-    const dt = prev ? Math.min(2.5, Math.max(0, (t - prev) / 16.67)) : 1;
-    prev = t;
     let busy = false;
-    cols.forEach((c, p) => {
-      if (t >= then + p * 45) {
-        c.vel += (c.target - c.pos) * 0.152 * dt;
-        c.vel *= Math.pow(0.71, dt);
-        c.pos += c.vel * dt;
-      }
-      if (Math.abs(c.target - c.pos) < 0.004 && Math.abs(c.vel) < 0.004) {
-        c.pos = c.target;
-        c.vel = 0;
-      } else busy = true;
-      const m = ((c.pos % 10) + 10) % 10;
-      const smear = Math.min(3, Math.abs(c.vel) * 2.4);
-      strips[p].style.transform = `translateY(${-m * 1.35}em)`;
-      strips[p].style.filter =
-        smear > 0.15 ? `blur(${smear.toFixed(2)}px)` : "";
+    cols.forEach((column, place) => {
+      const progress = Math.min(1, Math.max(0, (t - then - place * 40) / 240));
+      const pos =
+        column.pos + (column.target - column.pos) * (1 - (1 - progress) ** 3);
+      strips[place].style.transform = `translateY(${-(pos % 10) * 1.35}em)`;
+      if (progress < 1) busy = true;
     });
     if (busy) requestAnimationFrame(tick);
     else el.textContent = value;
@@ -172,10 +161,10 @@ function notice(message) {
     let height = 0;
     Array.from(root.children).forEach((item, k) => {
       const scale = open ? 1 : 1 - k * 0.05,
-        y = open ? height : k * 14;
+        y = open ? height : k * 12;
       item.style.transform = `translateY(-${y}px) scale(${scale})`;
       item.style.zIndex = 3 - k;
-      height += item.offsetHeight + 10;
+      height += item.offsetHeight + 8;
     });
   }
   root.onpointerenter =

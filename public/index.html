@@ -6,78 +6,86 @@
   /><title>В такт — игра в ассоциации</title
   ><link rel="stylesheet" href="./style.css" />
   <header>
-    <a href="./" class="logo"
-      ><svg
-        width="44"
-        height="44"
-        viewBox="0 0 44 44"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="5"
-        stroke-linecap="round"
-      >
-        <path d="M4 20v6M13 13v20M22 5v34M31 11v20M40 18v7" /></svg
-      >В такт</a
-    ><button onclick="rules.showModal()">
+    <a class="logo" href="./">
       <svg
-        width="21"
-        height="21"
-        viewBox="0 0 24 24"
+        viewBox="0 0 36 32"
+        width="36"
+        height="32"
         fill="none"
         stroke="currentColor"
-        stroke-width="2"
+        stroke-width="3.5"
+        stroke-linecap="round"
+        aria-hidden="true"
       >
-        <circle cx="12" cy="12" r="10" />
-        <path d="M9 9a3 3 0 1 1 5 2q-2 1-2 3M12 16v2" /></svg
+        <path d="M3 14v5M10.5 9v15M18 3v26M25.5 7v16M33 13v5" />
+      </svg>
+      В такт
+    </a>
+    <button class="rules-link" onclick="rules.showModal()">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M12 6C9 4 5 4 2 5v14q5-1.6 10 1 5-2.6 10-1V5q-5-1.6-10 1v14"
+        /></svg
       >Как играть
     </button>
   </header>
   <main id="home">
-    <h1>На одной <em>волне</em></h1>
-    <p>Загадай ассоциацию. Смогут ли друзья попасть в цель?</p>
-    <section class="art">
-      <div class="side cold">
-        <svg viewBox="0 0 64 64">
-          <path
-            d="M32 4v56M8 18l48 28M8 46l48-28M24 10l8 8 8-8M24 54l8-8 8 8M9 28l11-3-3-11M47 50l-3-11 11-3M9 36l11 3-3 11M47 14l-3 11 11 3"
-          /></svg
-        >Холодно
+    <section class="intro">
+      <div class="meta">
+        <span
+          ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="9" cy="8" r="3.5" />
+            <path
+              d="M2 20v-1a7 5 0 0 1 14 0v1M15 5a3 3 0 0 1 0 6m2 4q5 0 5 5"
+            /></svg
+          >2–12 игроков</span
+        >
+        <span
+          ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="m9 15 6-6m-2 8-3 3a4.25 4.25 0 0 1-6-6l3-3m4-4 3-3a4.25 4.25 0 0 1 6 6l-3 3"
+            /></svg
+          >Вход по ссылке</span
+        >
       </div>
-      <div id="demo"></div>
-      <div class="side hot">
-        <svg viewBox="0 0 64 64">
-          <path
-            d="M31 4C35 22 9 25 12 43a20 20 0 0 0 40-3q0-11-8-20 1 7-4 10Q43 14 31 4Z"
-          />
-          <path d="M32 60c-13-3-10-14 0-23 10 9 13 20 0 23Z" /></svg
-        >Горячо
-      </div>
-    </section>
-    <button
-      class="primary"
-      id="create"
-      onclick="
-        entry.showModal();
-        player.focus();
-      "
-    >
-      Создать комнату <span>→</span>
-    </button>
-    <div class="meta">
-      <svg
-        width="22"
-        height="22"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
+      <h1>Где на шкале <br />«сауна»?</h1>
+      <p>
+        Ведущий даёт подсказку одним словом. Друзья двигают стрелки и пытаются
+        попасть в скрытую мишень.
+      </p>
+      <button
+        class="primary"
+        id="create"
+        onclick="
+          entry.showModal();
+          player.focus();
+        "
       >
-        <circle cx="9" cy="8" r="3.5" />
-        <path
-          d="M2 20v-1a7 5 0 0 1 14 0v1M15 5a3 3 0 0 1 0 6m2 4q5 0 5 5"
-        /></svg
-      >2–12 игроков <b>·</b> Вход по ссылке
-    </div>
+        Создать комнату
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 12h17m-7-7 7 7-7 7" />
+        </svg>
+      </button>
+    </section>
+    <figure aria-label="Пример хода">
+      <div id="demo"></div>
+      <figcaption class="poles">
+        <span
+          ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M4 11l4-1-1-4m10 12-1-4 4-1M4 13l4 1-1 4M17 6l-1 4 4 1"
+            /></svg
+          >Холодно</span
+        >
+        <output id="demoScore">Потяни стрелку</output>
+        <span
+          >Горячо<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M12 2c1 6-8 9-7 14a7 7 0 0 0 14-1q0-5-3-7 0 2-1 3c1-5-3-9-3-9ZM12 22c-5-1-4-5 0-9 4 4 5 8 0 9Z"
+            /></svg
+        ></span>
+      </figcaption>
+    </figure>
   </main>
   <main hidden id="room"></main>
   <dialog id="rules">
@@ -89,7 +97,7 @@
       <summary>Как начать игру?</summary>
       <p>
         Создай комнату и отправь ссылку друзьям. Когда соберётесь, нажми «Начать
-        игру». Ведущим по очереди становится каждый игрок.
+        игру». Вы будете вести игру по очереди.
       </p>
     </details>
     <details name="rules">
@@ -104,14 +112,14 @@
       <summary>Как поставить стрелку?</summary>
       <p>
         Обсудите подсказку. Потяни красную стрелку мышью или пальцем либо нажми
-        на полукруг. Можно использовать клавиши ← и →. Подтверди ответ. Мишень
-        откроется, когда ответят все.
+        на полукруг. Можно использовать клавиши <kbd>←</kbd> и <kbd>→</kbd>.
+        Подтверди ответ. Мишень откроется, когда ответят все.
       </p>
     </details>
     <details name="rules">
       <summary>Как считаются очки?</summary>
       <p>
-        Синий сектор даёт 4 очка, оранжевые — 3, жёлтые — 2. За промах — 0. На
+        Голубой сектор даёт 4 очка, оранжевые — 3, жёлтые — 2. За промах — 0. На
         границе засчитывается больший результат. Ведущий получает среднее
         количество очков игроков с округлением до целого.
       </p>

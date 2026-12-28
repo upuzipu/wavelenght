@@ -4,26 +4,29 @@ const esc = (s) =>
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll('"', "&quot;");
-document
-  .querySelector(".art")
-  .insertAdjacentHTML(
-    "afterbegin",
-    `<svg class="waves" viewBox="0 0 1440 360" preserveAspectRatio="none" aria-hidden="true">${[0, 1].map((side) => `<g transform="${side ? "translate(1440) scale(-1 1)" : ""}" stroke="${side ? "#e342f7" : "#398dff"}">${Array.from({ length: 45 }, (_, i) => `<path d="M-10 ${32 + i * 4} C180 ${345 - i * 5} 275 ${344 + i * 2} 520 ${100 + i * 3}" opacity="${0.12 + i * 0.006}"/>`).join("")}</g>`).join("")}</svg>`,
-  );
 setupFields(document);
 const setCapacity = setupCapacity();
+const demoTarget = 763;
 $("demo").innerHTML = wheel({
   key: "demo",
-  target: 444,
-  position: 454,
+  target: demoTarget,
+  position: 722,
   interactive: true,
 });
-bindWheel(document.querySelector("#demo .wheel"));
+bindWheel(document.querySelector("#demo .wheel"), (position) => {
+  const points = scoring.points(demoTarget, position);
+  const text = points ? points + " очка" : "Мимо";
+  if ($("demoScore").textContent !== text) $("demoScore").textContent = text;
+});
 const hosted = typeof Peer !== "undefined";
 const socket = hosted ? pagesSocket() : io({ reconnection: false });
 const send = (type, data = {}) => socket.emit("action", { type, ...data });
 const code = location.hash.slice(1);
 let state;
+// Pasting an invitation into the open home page only changes the fragment.
+window.addEventListener("hashchange", () => {
+  if (!state && code !== location.hash.slice(1)) location.reload();
+});
 if (code) {
   $("heading").textContent = "Вход по приглашению";
   $("titleField").hidden = true;
@@ -104,9 +107,9 @@ const button = (text, action) =>
   `<button class="primary" onclick="${action}">${text}</button>`;
 function roomBar(g, admin) {
   return `<div class="bar"><h2>${esc(g.title)}</h2>
-  <button id="copy" onclick="copyLink()"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4Q15 2 12 2H5Q2 2 2 5V12Q2 15 5 15"/><path class="check" d="M4 13l5 5L21 5" pathLength="1"/></svg><span>Скопировать ссылку</span></button>
-  ${admin ? '<button onclick="configure()">Настройки</button>' : ""}
-  <button onclick="location.assign('./')">Выйти</button></div>`;
+  <button id="copy" onclick="copyLink()"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4Q15 2 12 2H5Q2 2 2 5V12Q2 15 5 15"/><path class="check" d="M4 13l5 5L21 5" pathLength="1"/></svg><span>Скопировать ссылку</span></button>
+  ${admin ? '<button aria-label="Настройки" onclick="configure()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h10m4 0h4"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg><span>Настройки</span></button>' : ""}
+  <button aria-label="Выйти" onclick="location.assign('./')"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5"/></svg><span>Выйти</span></button></div>`;
 }
 function board(g, admin, lead, active) {
   const host = g.players.find((x) => x.id === g.lead);
@@ -115,11 +118,11 @@ function board(g, admin, lead, active) {
   const next = admin
     ? g.players.length > 1
       ? button(result ? "Следующий ход" : "Начать игру", "send('next')")
-      : "<p>Для старта нужен ещё один игрок</p>"
+      : "<p>Для начала игры нужен ещё один игрок</p>"
     : "<p>Ждём, когда администратор начнёт ход</p>";
   if (g.phase === "wait")
-    return `<h2>Собираем компанию</h2><p>Отправь друзьям ссылку на комнату.</p>${hosted && admin ? "<p>Оставь вкладку открытой до конца игры.</p>" : ""}${wheel({ target: 444, position: 454, interactive: true })}${next}`;
-  const info = `<b>Ход ${g.n} · Ведущий — ${esc(host.name)}</b>`;
+    return `<h2>${g.players.length > 1 ? "Можно начинать" : "Ждём игроков"}</h2><p>${hosted && admin ? "Отправь друзьям ссылку. Не закрывай вкладку до конца партии." : "Отправь друзьям ссылку на комнату"}</p>${wheel({ target: 444, position: 454, interactive: true })}${next}`;
+  const info = `<b>Ход ${g.n} · Ведёт ${esc(host.name)}</b>`;
   if (g.phase === "choose")
     return (
       info +
@@ -149,7 +152,7 @@ function board(g, admin, lead, active) {
       : guess
         ? "Обсудите подсказку"
         : lead
-          ? "Скажи ассоциацию вслух"
+          ? "Дай подсказку"
           : "Ждём подсказку";
   let content =
     info +
@@ -158,7 +161,7 @@ function board(g, admin, lead, active) {
   if (result) {
     if (g.points[socket.id] != null) {
       const points = g.points[socket.id];
-      content += `<p class="earned">${lead ? "За подсказку" : points === 0 ? "Мимо" : points === 4 ? "В яблочко" : "Попадание"} · +${points} ${points === 0 ? "очков" : points === 1 ? "очко" : "очка"}</p>`;
+      content += `<p class="earned">${lead ? "За подсказку" : points === 0 ? "Мимо" : points === 4 ? "Точно в цель" : "Попадание"} · +${points} ${points === 0 ? "очков" : points === 1 ? "очко" : "очка"}</p>`;
     }
     return content + next;
   }
@@ -179,7 +182,7 @@ function roster(g, admin) {
   const progress = guess
     ? `<div class="votes" aria-live="polite">Ответили ${count} из ${total}<div style="--pct:${(100 * count) / total}%"></div></div>`
     : "";
-  return `<h3>Игроки · ${g.players.length}/${g.limit}</h3>${progress}
+  return `<h3>Игроки <span>${g.players.length} из ${g.limit}</span></h3>${progress}
   ${g.players
     .map((p, i) => {
       const mine = p.id === socket.id;
@@ -191,7 +194,7 @@ function roster(g, admin) {
         .filter(Boolean)
         .join(" · ");
       const gain =
-        result && g.points[p.id] != null
+        result && g.points[p.id] > 0
           ? `<span class="gain">+${g.points[p.id]}</span>`
           : "";
       const kick =
@@ -203,7 +206,7 @@ function roster(g, admin) {
         result && p.ready
           ? `<button class="show-arrow" data-player="${p.id}" aria-pressed="false" aria-label="Выделить стрелку игрока ${esc(p.name)}">${name}</button>`
           : name;
-      return `<div class="person" style="--color:${mine ? "#ff5257" : colors[i]}">
+      return `<div class="person${mine ? " mine" : ""}${result && p.ready ? " marked" : ""}" style="--color:${colors[i]}">
         <div class="name">${label}<small>${status}</small></div>
         <b>${gain}<span class="score"></span></b>${kick}</div>`;
     })
@@ -228,7 +231,7 @@ socket.on("state", (g) => {
   if (!prev) {
     $("room").innerHTML =
       roomBar(g, admin) +
-      '<div class="layout"><article></article><aside></aside></div>';
+      '<div class="layout"><article></article><aside aria-label="Счёт игроков"></aside></div>';
   } else if (
     prev.admin !== g.admin ||
     prev.title !== g.title ||
@@ -252,6 +255,7 @@ socket.on("state", (g) => {
     if (control) bindWheel(control);
     if (lead && g.phase === "hint") spinFan();
   }
+  aside.classList.toggle("admin", admin);
   aside.innerHTML = roster(g, admin);
   const players = aside.querySelectorAll(".show-arrow");
   for (const player of players) {
