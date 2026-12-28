@@ -79,6 +79,17 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     );
   }
   await a.goto(url);
+  if (process.env.GAME_URL) {
+    const assets = await a
+      .locator('link[rel="stylesheet"], script[src]')
+      .evaluateAll((nodes) => nodes.map((node) => node.href || node.src));
+    for (const asset of assets) assert.match(asset, /\?v=[a-f0-9]{12}$/);
+  }
+  assert.equal(
+    await a.locator("#create svg").evaluate((el) => el.clientHeight),
+    18,
+  );
+  assert(await a.locator("#demo .wheel").isVisible());
   assert.equal(await a.locator("input[type=range]").count(), 0);
   await a.locator("#demo .wheel").press("End");
   assert.equal(await a.locator("#demoScore").innerText(), "Мимо");
