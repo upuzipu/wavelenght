@@ -2,6 +2,8 @@
 function createGame(scoring, randomUUID, randomInt) {
   const clients = new Map();
   const rooms = new Map();
+  const timers = new Map();
+  const grace = 15000;
   function clean(value, max = 22) {
     return typeof value === "string" ? value.trim().slice(0, max) : "";
   }
@@ -9,7 +11,10 @@ function createGame(scoring, randomUUID, randomInt) {
     for (const p of r.players) {
       const g = r.game,
         reveal = g.phase === "result";
-      clients.get(p.id).emit("state", {
+      const client = clients.get(p.id);
+      if (!client) continue;
+      const view = {
+        self: p.id,
         code: r.code,
         title: r.title,
         limit: r.limit,
@@ -20,6 +25,7 @@ function createGame(scoring, randomUUID, randomInt) {
           name,
           score,
           ready: g.votes[id] != null,
+          offline: !clients.has(id),
         })),
         ...g,
         target: reveal || g.lead === p.id ? g.target : null,
@@ -28,13 +34,18 @@ function createGame(scoring, randomUUID, randomInt) {
           : g.votes[p.id] == null
             ? {}
             : { [p.id]: g.votes[p.id] },
-      });
+      };
+      // Each guest keeps only their own private information for host migration.
+      const game =
+        p.id === r.admin ? g : { ...g, target: view.target, votes: view.votes };
+      client.emit("state", view, { ...r, game });
     }
   }
   function finish(r) {
     const g = r.game;
     if (
       g.phase !== "guess" ||
+      g.target == null ||
       Object.keys(g.votes).length !== r.players.length - 1
     )
       return;
@@ -48,40 +59,94 @@ function createGame(scoring, randomUUID, randomInt) {
     for (const p of r.players) p.score += g.points[p.id];
   }
   function round(r, lead, n) {
-    r.game = { phase: "choose", lead, n, votes: {} };
+    r.game = { phase: "choose", lead, n, roundId: randomUUID(), votes: {} };
   }
-  return function connect(id, emit, disconnect) {
-    const s = { id, emit, disconnect };
-    clients.set(id, s);
-    let r, p;
-    function leave() {
-      clients.delete(id);
-      if (!r) return;
-      const i = r.players.indexOf(p);
-      r.players.splice(i, 1);
-      if (!r.players.length) rooms.delete(r.code);
-      else {
-        if (r.admin === s.id) r.admin = r.players[0].id;
-        r.previous = null;
-        const g = r.game;
-        delete g.votes[s.id];
-        if (r.players.length < 2) r.game = { phase: "wait", votes: {} };
-        else if (g.lead === s.id)
-          round(
-            r,
-            r.players[i % r.players.length].id,
-            g.n + (g.phase === "result" ? 1 : 0),
-          );
-        else finish(r);
-        update(r);
-      }
-      r = p = null;
+  function remove(r, id) {
+    const i = r.players.findIndex((p) => p.id === id);
+    if (i === -1) return;
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    clients.delete(id);
+    r.players.splice(i, 1);
+    if (!r.players.length) {
+      rooms.delete(r.code);
+      return;
     }
-
+    if (r.admin === id)
+      r.admin = (r.players.find((p) => clients.has(p.id)) || r.players[0]).id;
+    r.previous = null;
+    const g = r.game;
+    delete g.votes[id];
+    if (r.players.length < 2) r.game = { phase: "wait", votes: {} };
+    else if (g.lead === id)
+      round(
+        r,
+        r.players[i % r.players.length].id,
+        g.n + (g.phase === "result" ? 1 : 0),
+      );
+    else finish(r);
+    update(r);
+  }
+  function reserve(r, id) {
+    clearTimeout(timers.get(id));
+    timers.set(
+      id,
+      setTimeout(() => remove(r, id), grace),
+    );
+  }
+  function connect(id, emit, disconnect, proof) {
+    const s = { id, emit, disconnect };
+    let r,
+      p,
+      closed = false;
+    function leave() {
+      closed = true;
+      if (!r || clients.get(s.id) !== s) return;
+      clients.delete(s.id);
+      reserve(r, s.id);
+      update(r);
+    }
     function action(a) {
-      if (!clients.has(id)) return;
-      const error = (m) => s.emit("notice", m);
-      if (!a) return;
+      if (closed || !a) return;
+      const error = (m) => emit("notice", m);
+      if (!r && a.type === "resume") {
+        const room = rooms.get(a.code);
+        const player = room?.players.find((x) => x.proof === proof);
+        if (!player || !proof) return emit("expired");
+        r = room;
+        p = player;
+        s.id = p.id;
+        const old = clients.get(p.id);
+        clients.set(p.id, s);
+        old?.emit("expired");
+        old?.disconnect();
+        clearTimeout(timers.get(p.id));
+        timers.delete(p.id);
+        const g = r.game;
+        // A new Pages host recovers hidden facts from their owners only.
+        if (a.roundId && a.roundId === g.roundId) {
+          if (
+            p.id === g.lead &&
+            g.target == null &&
+            ["hint", "guess"].includes(g.phase) &&
+            Number.isInteger(a.target) &&
+            a.target >= scoring.margin &&
+            a.target <= scoring.max - scoring.margin
+          )
+            g.target = a.target;
+          if (
+            p.id !== g.lead &&
+            g.phase === "guess" &&
+            g.votes[p.id] == null &&
+            Number.isInteger(a.vote) &&
+            a.vote >= 0 &&
+            a.vote <= scoring.max
+          )
+            g.votes[p.id] = a.vote;
+        }
+        finish(r);
+        return update(r);
+      }
       if (!r) {
         if (!["create", "join"].includes(a.type) || !clean(a.name))
           return error("Введите имя");
@@ -108,14 +173,21 @@ function createGame(scoring, randomUUID, randomInt) {
           r = room;
           r.previous = null;
         }
-        p = { id: s.id, name: clean(a.name), score: 0 };
+        p = { id: s.id, name: clean(a.name), score: 0, proof };
+        clients.set(s.id, s);
         r.players.push(p);
         return update(r);
       }
+      if (clients.get(s.id) !== s) return;
       const g = r.game,
         admin = r.admin === s.id,
         lead = g.lead === s.id;
       switch (a.type) {
+        case "leave":
+          closed = true;
+          remove(r, s.id);
+          emit("left");
+          return;
         case "settings":
           if (
             !admin ||
@@ -135,8 +207,9 @@ function createGame(scoring, randomUUID, randomInt) {
               if (value === r) rooms.delete(key);
             rooms.set(r.code, r);
             const other = clients.get(a.id);
-            other.emit("kicked");
-            other.disconnect();
+            other?.emit("kicked");
+            remove(r, a.id);
+            other?.disconnect();
           }
           return;
         case "next":
@@ -202,6 +275,13 @@ function createGame(scoring, randomUUID, randomInt) {
       update(r);
     }
     return { action, leave };
+  }
+  connect.restore = (snapshot, owner) => {
+    const r = structuredClone(snapshot);
+    r.admin = owner;
+    rooms.set(r.code, r);
+    for (const p of r.players) reserve(r, p.id);
   };
+  return connect;
 }
 if (typeof module !== "undefined") module.exports = createGame;

@@ -1,24 +1,31 @@
-// GitHub Pages serves static files. One browser runs game.js, and each
-// guest has a single data channel to it. Only the host ID goes to signalling;
-// the second UUID in the invitation is checked inside the room.
-function pagesSocket() {
+// The first UUID always addresses the current host. The invitation key and
+// individual session tickets travel over the WebRTC data channel only.
+function pagesSocket(ticket, saved) {
   const handlers = new Map();
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   const api = {
+    backup: saved?.backup,
     on(event, fn) {
       handlers.set(event, fn);
     },
     emit(event, action) {
       if (event !== "action") return;
       if (send) send(action);
-      else if (!peer) start(action);
+      else if (!peer && !retry)
+        start(
+          action,
+          action.type === "create" || (api.backup && api.backup.admin === own),
+        );
     },
   };
   let peer,
     send,
     timeout,
     retry,
-    joined = false;
+    reconnect,
+    own = saved?.id,
+    host,
+    outage = 0;
   const enter = $("enter");
   const original = location.hash ? "Войти в комнату" : "Создать комнату";
   function ready() {
@@ -30,30 +37,50 @@ function pagesSocket() {
     const old = peer;
     peer = send = null;
     clearTimeout(retry);
+    retry = null;
+    clearTimeout(reconnect);
     ready();
     old?.destroy();
   }
-  function fail(message) {
+  function recover(message, missingHost = false, handoff = false) {
     stop();
-    if (joined) {
-      $("lost").querySelector("h2").textContent = "Связь с комнатой прервалась";
-      $("lost").querySelector("p").textContent =
-        "Если создатель закрыл вкладку, попроси его создать новую комнату.";
-      handlers.get("disconnect")();
-    } else handlers.get("notice")(message);
+    const room = api.backup;
+    if (!room) return handlers.get("notice")(message);
+    if (!outage) {
+      outage = Date.now();
+      handlers.get("reconnecting")();
+    }
+    const elapsed = Date.now() - outage;
+    if (elapsed > 30000) return handlers.get("disconnect")();
+    // Give the original host first chance on refresh. If absent, stagger
+    // candidates by seat order. Only one can register the signalling ID.
+    const rank = room.players
+      .filter((p) => p.id !== room.admin)
+      .findIndex((p) => p.id === own);
+    const claim = handoff
+      ? room.admin === own
+      : missingHost && (room.admin === own || elapsed >= 2500 + rank * 850);
+    retry = setTimeout(
+      () => {
+        retry = null;
+        start({ type: "resume", code: host + "." + room.code }, claim);
+      },
+      handoff ? (claim ? 450 : 950) : claim ? 120 : 600,
+    );
   }
-  // The host is another user's browser. Only accept the types rendered by the UI.
   function validState(g) {
     const number = Number.isSafeInteger;
     return (
       g &&
       uuid.test(g.code) &&
+      uuid.test(g.self) &&
       Array.isArray(g.players) &&
       g.players.length <= 12 &&
       g.players.every(
         (p) =>
           p && uuid.test(p.id) && number(p.score) && typeof p.name === "string",
       ) &&
+      g.players.some((p) => p.id === g.self) &&
       number(g.limit) &&
       (g.n == null || number(g.n)) &&
       (g.target == null || number(g.target)) &&
@@ -61,109 +88,150 @@ function pagesSocket() {
       Object.values(g.points || {}).every(number)
     );
   }
-  function receive(host, id, event, data) {
-    ready();
-    if (event === "state" && validState(data)) {
-      api.id = id;
-      joined = true;
+  function receive(event, data, backup) {
+    if (event === "state" && validState(data) && backup?.code === data.code) {
+      // The departing host has sent its last snapshot. Freeze the controls
+      // before a player can submit a move to the old data channel.
+      const handoff =
+        peer.id !== host &&
+        api.backup &&
+        api.backup.admin !== data.admin &&
+        !data.players.some((p) => p.id === api.backup.admin);
+      ready();
+      outage = 0;
+      own = data.self;
+      api.backup = backup;
       data.code = host + "." + data.code;
       handlers.get("state")(data);
+      if (handoff) recover(null, false, true);
     } else if (event === "notice" && typeof data === "string") {
-      if (!joined) stop();
+      if (!api.backup) stop();
       handlers.get("notice")(data);
-    } else if (event === "kicked") {
-      stop();
-      handlers.get("kicked")();
+    } else if (["kicked", "left", "expired"].includes(event)) {
+      api.backup = null;
+      if (event !== "left") stop();
+      handlers.get(event)();
     }
   }
-  function hostRoom(local, action) {
+  // Other players may need to verify a returning player after migration.
+  // Never include a reusable ticket in a backup.
+  async function proof(secret) {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(secret),
+    );
+    return Array.from(new Uint8Array(digest)).join("-");
+  }
+  async function hostRoom(local, action) {
     const connect = createGame(
       scoring,
       () => crypto.randomUUID(),
       (min, max) => min + Math.floor(Math.random() * (max - min)),
     );
-    const owner = crypto.randomUUID();
+    const credential = await proof(ticket);
+    if (local !== peer) return;
+    if (api.backup) connect.restore(api.backup, own);
     const session = connect(
-      owner,
-      (event, data) => receive(local.id, owner, event, structuredClone(data)),
+      crypto.randomUUID(),
+      (...args) => {
+        if (peer === local) receive(...structuredClone(args));
+      },
       stop,
+      credential,
     );
     send = session.action;
     local.on("connection", (link) => {
-      const id = crypto.randomUUID();
-      const guest = connect(
-        id,
-        (event, data) => {
-          if (link.open) link.send({ id, event, data });
-        },
-        () => {
-          guest.leave();
-          setTimeout(() => link.close(), 300);
-        },
-      );
-      link.on("data", (a) => {
-        if (a && a.type !== "create") guest.action(a);
+      let guest;
+      link.once("data", async (a) => {
+        if (!["join", "resume"].includes(a?.type) || !uuid.test(a.ticket))
+          return link.close();
+        const key = await proof(a.ticket);
+        if (!link.open || local !== peer) return;
+        // A duplicated tab can inherit the host's sessionStorage.
+        if (key === credential) return link.send({ event: "expired" });
+        guest = connect(
+          crypto.randomUUID(),
+          (event, data, backup) => {
+            if (link.open) link.send({ event, data, backup });
+          },
+          () => setTimeout(() => link.close(), 300),
+          key,
+        );
+        link.on("data", (msg) => {
+          if (msg && msg.type !== "create") guest.action(msg);
+        });
+        guest.action(a);
       });
-      link.on("close", guest.leave);
+      link.on("close", () => guest?.leave());
       link.on("error", () => {
-        guest.leave();
+        guest?.leave();
         link.close();
       });
     });
     send(action);
   }
-  function start(action) {
-    const hosting = action.type === "create";
-    const [host, key, ...extra] = (action.code || "").split(".");
-    if (!hosting && (!uuid.test(host) || !uuid.test(key) || extra.length))
-      return fail("Неполная ссылка. Попроси создателя скопировать её заново.");
+  function start(action, hosting) {
+    const creating = action.type === "create";
+    const [address, key, ...extra] = (action.code || "").split(".");
+    if (!creating && (!uuid.test(address) || !uuid.test(key) || extra.length))
+      return handlers.get("notice")(
+        "Неполная ссылка. Попроси скопировать её заново.",
+      );
+    host = creating ? crypto.randomUUID() : address;
     enter.disabled = true;
-    enter.textContent = hosting ? "Создаём комнату…" : "Подключаемся…";
-    const local = (peer = new Peer(crypto.randomUUID(), { secure: true }));
-    timeout = setTimeout(
-      () => fail("Не удалось подключиться. Проверь сеть и попробуй снова."),
-      20000,
-    );
+    enter.textContent = creating ? "Создаём комнату…" : "Подключаемся…";
+    const local = (peer = new Peer(hosting ? host : crypto.randomUUID(), {
+      secure: true,
+    }));
+    const failure = "Не удалось подключиться. Проверь сеть и попробуй снова.";
+    timeout = setTimeout(() => recover(failure), api.backup ? 7500 : 20000);
     local.on("error", (err) => {
-      if (peer !== local) return;
+      if (peer !== local || (send && api.backup)) return;
       if (err.type === "peer-unavailable")
-        return fail("Комната закрыта. Попроси новую ссылку.");
-      if (!joined) fail("Нет связи с PeerJS. Проверь сеть и попробуй снова.");
+        return recover(
+          "Комната недоступна. Проверь ссылку или повтори попытку.",
+          true,
+        );
+      recover(failure);
     });
     local.on("disconnected", () => {
-      if (peer !== local || !joined) return;
-      retry = setTimeout(() => {
+      if (peer !== local || !send) return;
+      reconnect = setTimeout(() => {
         if (local.disconnected && !local.destroyed) local.reconnect();
-      }, 2500);
+      }, 2000);
     });
     local.once("open", () => {
-      if (hosting) return hostRoom(local, action);
+      if (peer !== local) return;
+      const game = api.backup?.game;
+      const request = game
+        ? {
+            type: "resume",
+            code: key,
+            roundId: game.roundId,
+            target: game.target,
+            vote: game.votes[own],
+          }
+        : { ...action, code: key };
+      if (hosting) return hostRoom(local, request);
       const link = local.connect(host, {
         reliable: true,
         serialization: "json",
       });
       link.on("open", () => {
+        if (peer !== local) return;
         send = (a) => link.send(a);
-        send({ ...action, code: key });
+        send({ ...request, ticket });
       });
       link.on("data", (msg) => {
-        if (peer === local && msg && uuid.test(msg.id))
-          receive(host, msg.id, msg.event, msg.data);
+        if (peer === local && msg) receive(msg.event, msg.data, msg.backup);
       });
       const closed = () => {
-        if (peer === local)
-          fail("Не удалось подключиться. Проверь ссылку и попробуй снова.");
+        if (peer === local) recover(failure);
       };
       link.on("error", closed);
       link.on("close", closed);
     });
   }
   addEventListener("pagehide", stop);
-  addEventListener("beforeunload", (e) => {
-    if (joined && state?.admin === api.id && state.players.length > 1) {
-      e.preventDefault();
-      e.returnValue = true;
-    }
-  });
   return api;
 }

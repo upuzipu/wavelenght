@@ -6,22 +6,62 @@ const esc = (s) =>
     .replaceAll('"', "&quot;");
 setupFields(document);
 const setCapacity = setupCapacity();
-const demoTarget = 763;
+let demoTarget = 763;
 $("demo").innerHTML = wheel({
   key: "demo",
   target: demoTarget,
   position: 722,
   interactive: true,
 });
-bindWheel(document.querySelector("#demo .wheel"), (position) => {
+const demoWheel = document.querySelector("#demo .wheel");
+function demoScore(position) {
   const points = scoring.points(demoTarget, position);
   const text = points ? points + " очка" : "Мимо";
   if ($("demoScore").textContent !== text) $("demoScore").textContent = text;
+}
+bindWheel(demoWheel, demoScore);
+demoWheel.setAttribute("aria-keyshortcuts", "Enter");
+demoWheel.setAttribute(
+  "aria-description",
+  "Нажми Enter, чтобы прокрутить диск.",
+);
+demoWheel.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") trySpin();
 });
+for (const part of demoWheel.querySelectorAll(".handle,.rotor")) {
+  part.insertAdjacentHTML("afterbegin", "<title>Крутить диск</title>");
+  part.onpointerdown = (e) => {
+    e.stopPropagation();
+    trySpin();
+  };
+}
+async function trySpin() {
+  if (demoWheel.dataset.busy) return;
+  demoWheel.dataset.busy = "true";
+  await shutter(demoWheel, 180, 0);
+  await spinDisk(demoWheel);
+  demoTarget = 670 + Math.floor(Math.random() * 225);
+  rotate(demoWheel.querySelector(".fan"), degrees(demoTarget));
+  await shutter(demoWheel, 0, 180);
+  demoScore(Number(demoWheel.getAttribute("aria-valuenow")));
+  delete demoWheel.dataset.busy;
+}
 const hosted = typeof Peer !== "undefined";
-const socket = hosted ? pagesSocket() : io({ reconnection: false });
-const send = (type, data = {}) => socket.emit("action", { type, ...data });
 const code = location.hash.slice(1);
+const record = JSON.parse(sessionStorage.getItem("room") || "null");
+const saved = code && record?.code === code ? record : null;
+// randomUUID is unavailable on plain HTTP LAN addresses in the local mode.
+const ticket =
+  saved?.ticket ||
+  (hosted
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join(""));
+const socket = hosted
+  ? pagesSocket(ticket, saved)
+  : io({ auth: { ticket }, reconnection: false });
+const send = (type, data = {}) => socket.emit("action", { type, ...data });
 let state;
 // Pasting an invitation into the open home page only changes the fragment.
 window.addEventListener("hashchange", () => {
@@ -31,7 +71,7 @@ if (code) {
   $("heading").textContent = "Вход по приглашению";
   $("titleField").hidden = true;
   $("create").textContent = $("enter").textContent = "Войти в комнату";
-  $("entry").showModal();
+  if (!saved) $("entry").showModal();
 }
 $("login").onsubmit = (e) => {
   e.preventDefault();
@@ -70,7 +110,34 @@ socket.on("notice", (msg) => {
   if ($("entry").open && msg.includes("имя")) fieldError($("player"), msg);
   else notice(msg);
 });
+function reconnecting() {
+  $("room").inert = true;
+  $("home").hidden = true;
+  $("reconnecting").hidden = false;
+}
+socket.on("reconnecting", reconnecting);
+socket.on("expired", () => {
+  sessionStorage.removeItem("room");
+  location.reload();
+});
+function leaveRoom() {
+  sessionStorage.removeItem("room");
+  $("room").inert = true;
+  setTimeout(() => location.replace("./"), 1800);
+  send("leave");
+}
+document.querySelector(".logo").onclick = (e) => {
+  if (state) {
+    e.preventDefault();
+    leaveRoom();
+  }
+};
+socket.on("left", () => {
+  state = null;
+  setTimeout(() => location.replace("./"), 250);
+});
 socket.on("kicked", () => {
+  sessionStorage.removeItem("room");
   state = null;
   $("settings").close();
   $("room").hidden = true;
@@ -81,7 +148,7 @@ socket.on("kicked", () => {
   history.replaceState(null, "", "./");
 });
 socket.on("disconnect", () => {
-  if (state) {
+  if (state || saved) {
     $("room").inert = true;
     $("settings").close();
     $("lost").showModal();
@@ -109,7 +176,7 @@ function roomBar(g, admin) {
   return `<div class="bar"><h2>${esc(g.title)}</h2>
   <button id="copy" onclick="copyLink()"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4Q15 2 12 2H5Q2 2 2 5V12Q2 15 5 15"/><path class="check" d="M4 13l5 5L21 5" pathLength="1"/></svg><span>Скопировать ссылку</span></button>
   ${admin ? '<button aria-label="Настройки" onclick="configure()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h10m4 0h4"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg><span>Настройки</span></button>' : ""}
-  <button aria-label="Выйти" onclick="location.assign('./')"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5"/></svg><span>Выйти</span></button></div>`;
+  <button aria-label="Выйти" onclick="leaveRoom()"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5"/></svg><span>Выйти</span></button></div>`;
 }
 function board(g, admin, lead, active) {
   const host = g.players.find((x) => x.id === g.lead);
@@ -121,7 +188,7 @@ function board(g, admin, lead, active) {
       : "<p>Для начала игры нужен ещё один игрок</p>"
     : "<p>Ждём, когда администратор начнёт ход</p>";
   if (g.phase === "wait")
-    return `<h2>${g.players.length > 1 ? "Можно начинать" : "Ждём игроков"}</h2><p>${hosted && admin ? "Отправь друзьям ссылку. Не закрывай вкладку до конца партии." : "Отправь друзьям ссылку на комнату"}</p>${wheel({ target: 444, position: 454, interactive: true })}${next}`;
+    return `<h2>${g.players.length > 1 ? "Можно начинать" : "Ждём игроков"}</h2><p>Отправь друзьям ссылку на комнату</p>${wheel({ target: 444, position: 454, interactive: true })}${next}`;
   const info = `<b>Ход ${g.n} · Ведёт ${esc(host.name)}</b>`;
   if (g.phase === "choose")
     return (
@@ -132,15 +199,11 @@ function board(g, admin, lead, active) {
     );
   const target = g.target;
   const position = result
-    ? (g.votes[socket.id] ?? null)
-    : lead
-      ? target
-      : guess
-        ? (g.votes[socket.id] ?? 500)
-        : null;
+    ? (g.votes[g.self] ?? null)
+    : (g.votes[g.self] ?? 500);
   const markers = result
     ? g.players.flatMap(({ id }, i) =>
-        id !== socket.id && g.votes[id] != null
+        id !== g.self && g.votes[id] != null
           ? [{ id, color: colors[i], angle: g.votes[id] }]
           : [],
       )
@@ -156,11 +219,11 @@ function board(g, admin, lead, active) {
           : "Ждём подсказку";
   let content =
     info +
-    `<h2>${title}</h2>${wheel({ position, target, markers, interactive: active })}
+    `<h2>${title}</h2>${wheel({ position, target, closed: !result && !(lead && g.phase === "hint"), markers, interactive: active })}
     <div class="row poles"><strong>${esc(g.left)}</strong><strong>${esc(g.right)}</strong></div>`;
   if (result) {
-    if (g.points[socket.id] != null) {
-      const points = g.points[socket.id];
+    if (g.points[g.self] != null) {
+      const points = g.points[g.self];
       content += `<p class="earned">${lead ? "За подсказку" : points === 0 ? "Мимо" : points === 4 ? "Точно в цель" : "Попадание"} · +${points} ${points === 0 ? "очков" : points === 1 ? "очко" : "очка"}</p>`;
     }
     return content + next;
@@ -185,11 +248,12 @@ function roster(g, admin) {
   return `<h3>Игроки <span>${g.players.length} из ${g.limit}</span></h3>${progress}
   ${g.players
     .map((p, i) => {
-      const mine = p.id === socket.id;
+      const mine = p.id === g.self;
       const status = [
         g.admin === p.id ? "Админ" : "",
         g.lead === p.id ? "Ведущий" : "",
         guess && p.ready ? "Ответил" : "",
+        p.offline ? "Переподключение" : "",
       ]
         .filter(Boolean)
         .join(" · ");
@@ -217,15 +281,27 @@ function roster(g, admin) {
 socket.on("state", (g) => {
   const prev = state;
   state = g;
+  sessionStorage.setItem(
+    "room",
+    JSON.stringify({ ticket, id: g.self, code: g.code, backup: socket.backup }),
+  );
+  $("room").inert = false;
+  $("reconnecting").hidden = true;
+  $("lost").close();
+  if (prev && prev.admin !== g.admin && g.self === g.admin)
+    notice("Теперь ты администратор комнаты.");
   $("entry").close();
   $("home").hidden = true;
   $("room").hidden = false;
   history.replaceState(null, "", "#" + g.code);
-  const id = socket.id,
+  const id = g.self,
     admin = id === g.admin,
     lead = g.lead === id;
   const same =
-    prev && prev.n === g.n && prev.phase === g.phase && prev.lead === g.lead;
+    prev &&
+    prev.roundId === g.roundId &&
+    prev.phase === g.phase &&
+    prev.lead === g.lead;
   const active = g.phase === "guess" && !lead && g.votes[id] == null;
   // Leave the active SVG mounted while other players vote, preserving pointer capture.
   if (!prev) {
@@ -249,11 +325,26 @@ socket.on("state", (g) => {
     g.phase === "result" ||
     g.votes[id] !== prev.votes[id]
   ) {
+    const oldWheel = article.querySelector(".wheel");
     article.innerHTML = board(g, admin, lead, active);
+    const draft = !prev && saved?.draft;
+    if (draft && draft.roundId === g.roundId && draft.phase === g.phase) {
+      for (const field of article.querySelectorAll("input"))
+        field.value = draft[field.id] || "";
+      if (active && draft.position != null)
+        article
+          .querySelector(".wheel")
+          .setAttribute("aria-valuenow", draft.position);
+    }
     setupFields(article);
     const control = article.querySelector('[role="slider"]');
     if (control) bindWheel(control);
-    if (lead && g.phase === "hint") spinFan();
+    if (!same)
+      moveWheel(
+        article.querySelector(".wheel"),
+        oldWheel,
+        g.phase === "hint" && prev?.phase === "choose",
+      );
   }
   aside.classList.toggle("admin", admin);
   aside.innerHTML = roster(g, admin);
@@ -282,3 +373,26 @@ socket.on("state", (g) => {
     setCapacity(+$("capacity").value);
   }
 });
+
+// Keep unfinished inputs and the unconfirmed arrow in this tab only.
+addEventListener("pagehide", () => {
+  const current = JSON.parse(sessionStorage.getItem("room") || "null");
+  if (!state || !current) return;
+  const draft = {
+    roundId: state.roundId,
+    phase: state.phase,
+    position: document
+      .querySelector("article .wheel")
+      ?.getAttribute("aria-valuenow"),
+  };
+  for (const field of document.querySelectorAll("article input"))
+    draft[field.id] = field.value;
+  sessionStorage.setItem("room", JSON.stringify({ ...current, draft }));
+});
+addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
+if (saved) {
+  reconnecting();
+  send("resume", { code });
+}

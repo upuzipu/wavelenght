@@ -40,6 +40,10 @@ io.on("connection", (socket) => {
     socket.id,
     (event, data) => socket.emit(event, data),
     () => socket.disconnect(true),
+    typeof socket.handshake.auth.ticket === "string" &&
+      socket.handshake.auth.ticket.length === 36
+      ? socket.handshake.auth.ticket
+      : randomUUID(),
   );
   socket.on("action", session.action);
   socket.on("disconnect", session.leave);

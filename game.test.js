@@ -67,7 +67,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   for (const page of [a, b, c])
     page.on("pageerror", (err) => errors.push(err.message));
   const click = (p, text) =>
-    p.getByRole("button", { name: text }).first().click({ timeout: 4000 });
+    p.getByRole("button", { name: text }).first().click({ timeout: 7000 });
   async function enter(p, name) {
     p.setDefaultTimeout(process.env.GAME_URL ? 25000 : 5000);
     await p.fill("#player", name);
@@ -111,6 +111,14 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await enter(b, "Борис");
   await c.goto(a.url());
   await enter(c, "Вера");
+  async function refresh(page) {
+    const id = await page.evaluate(() => state.self);
+    await page.reload();
+    await page.waitForSelector("#copy");
+    assert.equal(await page.evaluate(() => state.self), id);
+    assert.equal(await page.locator("#entry[open]").count(), 0);
+  }
+
   await click(a, "Начать игру");
   await click(a, "Крутить шкалу");
   await b.waitForFunction(() => state.phase === "hint");
@@ -125,6 +133,22 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     "3",
     "2",
   ]);
+  await a.waitForFunction(
+    () => !document.querySelector("article .primary").disabled,
+  );
+  assert.equal(
+    await a.locator("article .shutter").getAttribute("transform"),
+    "rotate(180)",
+  );
+  assert.equal(
+    await b.locator("article .shutter").getAttribute("transform"),
+    "rotate(0)",
+  );
+  await a.fill("#hint", "Сауна");
+  await refresh(a);
+  assert.equal(await a.inputValue("#hint"), "Сауна");
+  assert.equal(await a.evaluate(() => state.target), n);
+  await a.waitForFunction(() => state.players.every((p) => !p.offline));
   await click(a, "Открыть голосование");
   for (const page of [b, c]) {
     await page.waitForSelector("article [role=slider]");
@@ -136,6 +160,10 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     );
   }
   const needle = c.locator("article .wheel");
+  await needle.press("ArrowRight");
+  await refresh(c);
+  assert.equal(await needle.getAttribute("aria-valuenow"), "505");
+  assert.equal(await c.evaluate(() => state.target), null);
   const start = await point(c, 500),
     left = await point(c, 0),
     right = await point(c, 1000),
@@ -163,11 +191,22 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   });
   await click(b, "Подтвердить ответ");
   await c.waitForFunction(() => state.players.some((p) => p.ready));
-  await b.waitForFunction(() => state.votes[socket.id] != null);
+  await b.waitForFunction(() => state.votes[state.self] != null);
+  await refresh(b);
+  assert.equal(
+    await b.evaluate(
+      () => state.players.find((p) => p.id === state.self).ready,
+    ),
+    true,
+  );
   assert.equal(await c.evaluate(() => Object.keys(state.votes).length), 0);
   assert.equal(await b.locator("article [role=slider]").count(), 0);
   await c.mouse.move(end.x, end.y, { steps: 5 });
   await c.mouse.up();
+  assert.equal(
+    await needle.evaluate((el) => getComputedStyle(el).outlineStyle),
+    "none",
+  );
   assert(Math.abs(Number(await needle.getAttribute("aria-valuenow")) - n) < 4);
   await click(c, "Подтвердить ответ");
   await a.waitForFunction(() => state.phase === "result");
@@ -204,5 +243,120 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await a.waitForFunction(() => state.players.length === 2);
   assert.notEqual(a.url(), link);
   await c.waitForSelector("#home");
+  const newLink = a.url();
+  await c.goto(newLink);
+  await enter(c, "Гриша");
+  await click(a, "Начать игру");
+  await click(a, "Крутить шкалу");
+  await click(a, "Открыть голосование");
+  await click(b, "Подтвердить ответ");
+  await click(c, "Подтвердить ответ");
+  await click(a, "Следующий ход");
+  await click(b, "Крутить шкалу");
+  await click(b, "Открыть голосование");
+  await c.waitForSelector('article [role="slider"]');
+  const currentRound = await b.evaluate(() => state.roundId);
+  await click(a, "Выйти");
+  await b.waitForFunction(
+    () =>
+      state.admin === state.self &&
+      state.players.length === 2 &&
+      !document.querySelector("#room").inert,
+  );
+  await a.waitForSelector("#home");
+  await b.waitForFunction(
+    () =>
+      state.players.every((p) => !p.offline) &&
+      (!hosted || socket.backup.admin === state.self),
+  );
+  await c.waitForFunction(
+    () => state.players.length === 2 && !document.querySelector("#room").inert,
+  );
+  assert.equal(await c.evaluate(() => state.roundId), currentRound);
+  await click(c, "Подтвердить ответ");
+  await b.waitForFunction(() => state.phase === "result");
+  await a.goto(newLink);
+  await enter(a, "Даша");
+  await b.waitForFunction(() => state.players.length === 3);
+  await click(a, "Выйти");
+  await b.waitForFunction(() => state.players.length === 2);
+  assert.equal(b.url(), newLink);
+  await b.close();
+  await c.waitForFunction(
+    () =>
+      state.admin === state.self &&
+      state.players.length === 1 &&
+      !document.querySelector("#room").inert,
+    undefined,
+    { timeout: 35000 },
+  );
+  assert.equal(c.url(), newLink);
+  await click(c, "Настройки");
   assert.deepEqual(errors, []);
+});
+
+test("a guest can take over without seeing other players' hidden answers", () => {
+  const createGame = require("./game");
+  const { randomUUID } = require("node:crypto");
+  const host = createGame(scoring, randomUUID, () => 600);
+  function seat(server, id) {
+    const player = { id };
+    player.session = server(
+      randomUUID(),
+      (event, data, backup) => {
+        player.event = event;
+        if (event === "state") {
+          player.state = structuredClone(data);
+          player.backup = structuredClone(backup);
+        }
+      },
+      () => {},
+      id,
+    );
+    player.send = (type, options = {}) =>
+      player.session.action({ type, ...options });
+    return player;
+  }
+  const [a, b, c, d] = ["A", "B", "C", "D"].map((id) => seat(host, id));
+  a.send("create", { name: "A" });
+  const code = a.state.code;
+  for (const p of [b, c, d]) p.send("join", { code, name: p.id });
+  a.send("next");
+  a.send("spin", { left: "L", right: "R" });
+  a.send("hint");
+  b.send("vote", { value: 600 });
+  c.send("vote", { value: 600 });
+  d.send("vote", { value: 600 });
+  a.send("next"); // B leads. C will take over without a copy of the target.
+  b.send("spin", { left: "L", right: "R" });
+  b.send("hint");
+  d.send("vote", { value: 560 });
+  assert.equal(c.backup.game.target, null);
+  assert.deepEqual(c.backup.game.votes, {});
+  const successor = createGame(scoring, randomUUID, () => 500);
+  successor.restore(c.backup, c.state.self);
+  const imposter = seat(successor, "unknown");
+  imposter.send("resume", { code });
+  assert.equal(imposter.event, "expired");
+  function resume(old) {
+    const player = seat(successor, old.id);
+    const { self, target, roundId, votes } = old.state;
+    player.send("resume", { code, roundId, target, vote: votes[self] });
+    assert.equal(player.state.self, self);
+    return player;
+  }
+  const owner = resume(c);
+  const voter = resume(d);
+  const lead = resume(b);
+  resume(a).send("leave");
+  assert.equal(owner.state.admin, owner.state.self);
+  assert.equal(lead.state.target, 600);
+  assert.equal(voter.state.target, null);
+  assert.equal(voter.state.votes[voter.state.self], 560);
+  owner.send("vote", { value: 600 });
+  assert.equal(lead.state.phase, "result");
+  assert.deepEqual(
+    lead.state.players.map((p) => p.score),
+    [8, 8, 7],
+  );
 });

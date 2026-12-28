@@ -148,6 +148,14 @@ header {
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
 }
+#sound {
+  margin-left: auto;
+  width: 44px;
+}
+#sound[aria-pressed="true"] .off,
+#sound[aria-pressed="false"] .on {
+  display: none;
+}
 .rules-link {
   color: var(--secondary);
   background: none;
@@ -250,12 +258,31 @@ figcaption span:last-child {
   -webkit-tap-highlight-color: transparent;
   border-radius: 16px;
 }
+.wheel[role="slider"]:focus {
+  outline: none;
+}
+.wheel:focus-visible:not(.pointer) .knob circle:first-child {
+  stroke: #f0f7ff;
+  stroke-width: 3;
+}
+#reconnecting {
+  padding: 18px;
+  color: var(--secondary);
+  text-align: center;
+}
 .wheel.held {
   cursor: grabbing;
 }
 .wheel > * {
   pointer-events: none;
 }
+#demo .handle,
+#demo .rotor {
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+.wheel .handle,
+.wheel .shutter,
 .wheel .arm,
 .wheel .knob {
   filter: drop-shadow(1px 3px 3px #0005);
