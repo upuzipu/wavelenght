@@ -50,13 +50,13 @@ function createGame(scoring, randomUUID, randomInt) {
     )
       return;
     g.phase = "result";
-    let total = 0;
     g.points = {};
-    for (const [id, v] of Object.entries(g.votes)) {
-      total += g.points[id] = scoring.points(g.target, v);
+    for (const player of r.players) {
+      if (player.id === g.lead) continue;
+      const points = scoring.points(g.target, g.votes[player.id]);
+      g.points[player.id] = points;
+      player.score += points;
     }
-    g.points[g.lead] = Math.round(total / (r.players.length - 1));
-    for (const p of r.players) p.score += g.points[p.id];
   }
   function round(r, lead, n) {
     r.game = { phase: "choose", lead, n, roundId: randomUUID(), votes: {} };

@@ -104,7 +104,7 @@ socket.on("expired", () => {
 function leaveRoom() {
   sessionStorage.removeItem("room");
   $("room").inert = true;
-  setTimeout(() => location.replace("./"), 1800);
+  setTimeout(() => location.replace("./"), 5000);
   send("leave");
 }
 document.querySelector(".logo").onclick = (e) => {
@@ -203,9 +203,9 @@ function board(g, admin, lead, active) {
     `<h2>${title}</h2>${wheel({ position, target, closed: !result, markers, interactive: active })}
     <div class="row poles"><strong>${esc(g.left)}</strong><strong>${esc(g.right)}</strong></div>`;
   if (result) {
-    if (g.points[g.self] != null) {
+    if (!lead && g.points[g.self] != null) {
       const points = g.points[g.self];
-      content += `<p class="earned">${lead ? "За подсказку" : points === 0 ? "Мимо" : points === 4 ? "Точно в цель" : "Попадание"} · +${points} ${points === 0 ? "очков" : points === 1 ? "очко" : "очка"}</p>`;
+      content += `<p class="earned">${points === 0 ? "Мимо" : points === 4 ? "Точно в цель" : "Попадание"} · +${points} ${points === 0 ? "очков" : "очка"}</p>`;
     }
     return content + next;
   }

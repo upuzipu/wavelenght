@@ -1,5 +1,5 @@
 // Pages is static. The current administrator runs the same game as server.js.
-// Each browser makes one outbound secure WebSocket connection on port 443.
+// Each browser connects to the room over secure WebSockets on port 443.
 function pagesSocket(ticket, saved) {
   const handlers = new Map();
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -82,7 +82,7 @@ function pagesSocket(ticket, saved) {
       "SHA-256",
       new TextEncoder().encode(secret),
     );
-    return Array.from(new Uint8Array(digest)).join("-");
+    return btoa(String.fromCharCode(...new Uint8Array(digest)));
   }
   async function start(action) {
     const create = action.type === "create";
@@ -103,9 +103,103 @@ function pagesSocket(ticket, saved) {
       credential,
       retiring = false;
     const guests = new Map();
-    let seen = Date.now();
+    let seen = Date.now(),
+      lastAlive = seen,
+      renewed = 0;
     let generation = api.backup?.generation || 0;
 
+    // The router fans each frame out to every socket. Send one snapshot for
+    // the whole table, and send each player's hidden values only to them.
+    let tableKey,
+      snapshot,
+      scheduled,
+      personal,
+      pendingVote,
+      revision = 0;
+    function schedule() {
+      if (!scheduled)
+        scheduled = setTimeout(publish, guests.size > 5 ? 220 : 70);
+    }
+    function stage(guest, data, backup) {
+      guest.joined = true;
+      const hidden = data.phase !== "result";
+      guest.personal = {
+        self: data.self,
+        target: hidden ? data.target : null,
+        vote: hidden ? data.votes[data.self] : undefined,
+      };
+      const game = hidden
+        ? { ...backup.game, target: null, votes: {} }
+        : backup.game;
+      snapshot = {
+        ...backup,
+        game,
+        players: data.players.map((p, i) => ({
+          ...p,
+          proof: backup.players[i].proof,
+        })),
+      };
+      schedule();
+    }
+    function publish() {
+      clearTimeout(scheduled);
+      scheduled = null;
+      if (!active() || !snapshot || !guests.size) return;
+      if (!tableKey) {
+        tableKey = relay.newTableKey();
+        relay.setTableKey(tableKey);
+      }
+      for (const [id, g] of guests) {
+        if (!g.joined) continue;
+        const info = { ...g.personal, tableKey };
+        // The voter already has their own answer. A fresh seat or a
+        // requested resync still gets it back after a reload.
+        const encoded = JSON.stringify([info.self, info.target, tableKey]);
+        if (encoded !== g.last) {
+          relay.send({ kind: "seat", ...info }, id);
+          g.last = encoded;
+        }
+      }
+      relay.send({ kind: "state", revision: ++revision, snapshot }, "table");
+    }
+    function applySnapshot(message) {
+      if (!personal || message.kind !== "state") return;
+      const { self, target, vote } = personal;
+      const { players, game, ...room } = message.snapshot;
+      const seat = players.find((p) => p.id === self);
+      if (!seat) return;
+      const mine = { ...game };
+      if (game.phase !== "result") {
+        if (game.lead === self && ["hint", "guess"].includes(game.phase)) {
+          if (target == null) return;
+          mine.target = target;
+        }
+        if (seat.ready) {
+          const value =
+            vote ??
+            (pendingVote?.roundId === game.roundId ? pendingVote.value : null);
+          if (value == null) return;
+          mine.votes = { [self]: value };
+        }
+      }
+      revision = message.revision;
+      const { previous, ...info } = room;
+      receive({
+        event: "state",
+        data: {
+          ...info,
+          ...mine,
+          self,
+          undo: !!previous,
+          players: players.map(({ proof, ...p }) => p),
+        },
+        backup: {
+          ...room,
+          game: mine,
+          players: players.map(({ offline, ready, ...p }) => p),
+        },
+      });
+    }
     function receive({ event, data, backup }) {
       if (!active() || retiring) return;
       if (event === "reconnect") return recover();
@@ -129,6 +223,10 @@ function pagesSocket(ticket, saved) {
         retiring = true;
         api.backup = null;
         if (event !== "left") stop();
+        else if (leader === relay.id) {
+          if (scheduled) publish();
+          return relay.flush().then(handlers.get(event));
+        }
         handlers.get(event)();
       }
     }
@@ -143,7 +241,7 @@ function pagesSocket(ticket, saved) {
       };
     }
     function announce() {
-      if (!retiring) relay.send({ kind: "host", generation });
+      if (!retiring) relay.send({ kind: "host", generation, revision });
     }
     function becomeHost() {
       if (!active() || leader) return;
@@ -171,13 +269,25 @@ function pagesSocket(ticket, saved) {
       const guest = guests.get(id);
       guests.delete(id);
       relay.forget(id);
+      if (guest?.joined) tableKey = null;
       guest?.session.leave();
     }
     async function guestMessage(from, message) {
       const guest = guests.get(from);
       if (guest) {
         guest.seen = Date.now();
-        if (message.kind === "action") guest.session.action(message.action);
+        if (message.kind === "action") {
+          if (
+            message.action?.type === "vote" &&
+            message.action.roundId !== api.backup.game.roundId
+          )
+            return;
+          guest.session.action(message.action);
+        }
+        if (message.kind === "alive" && message.resync) {
+          guest.last = null;
+          schedule();
+        }
         return;
       }
       const a = message.action;
@@ -195,14 +305,17 @@ function pagesSocket(ticket, saved) {
         crypto.randomUUID(),
         (event, data, backup) => {
           if (!active() || retiring) return;
-          relay.send({ event, data, backup }, from);
+          const g = guests.get(from);
+          if (event === "state") return stage(g, data, backup);
+          relay.send({ event, data }, from);
           if (
             ["left", "kicked", "expired"].includes(event) ||
             (event === "notice" && !guests.get(from)?.joined)
           ) {
+            if (g?.joined) tableKey = null;
             guests.delete(from);
             relay.forget(from);
-          } else if (event === "state") guests.get(from).joined = true;
+          }
         },
         () => drop(from),
         hash,
@@ -210,13 +323,23 @@ function pagesSocket(ticket, saved) {
       guests.set(from, { session, seen: Date.now() });
       session.action(a);
     }
-    async function packet({ from, direct, message }) {
+    async function packet({ from, direct, shared, message }) {
       if (!active() || retiring || !message) return;
+      if (shared) {
+        if (from === leader) {
+          seen = Date.now();
+          applySnapshot(message);
+        }
+        return;
+      }
       if (direct) {
         if (leader === relay.id) await guestMessage(from, message);
         else if (from === leader) {
           seen = Date.now();
-          receive(message);
+          if (message.kind === "seat") {
+            personal = message;
+            relay.setTableKey(message.tableKey);
+          } else receive(message);
         }
         return;
       }
@@ -228,7 +351,11 @@ function pagesSocket(ticket, saved) {
         return;
       if (from === leader) {
         seen = Date.now();
-        relay.send({ kind: "alive" }, leader);
+        const resync = !!personal && revision !== message.revision;
+        if (resync || seen - lastAlive > 3600) {
+          lastAlive = seen;
+          relay.send({ kind: "alive", resync }, leader);
+        }
         return;
       }
       // A newer host takes precedence. Concurrent claimants converge on
@@ -246,7 +373,27 @@ function pagesSocket(ticket, saved) {
       generation = message.generation;
       leader = from;
       seen = Date.now();
-      send = (a) => relay.send({ kind: "action", action: a }, leader);
+      lastAlive = seen;
+      send = (a) => {
+        if (a.type !== "vote")
+          return relay.send({ kind: "action", action: a }, leader);
+        const roundId = api.backup.game.roundId;
+        if (pendingVote?.roundId === roundId) return;
+        pendingVote = { ...a, roundId };
+        function submit() {
+          if (
+            !active() ||
+            retiring ||
+            api.backup.game.roundId !== roundId ||
+            api.backup.game.phase !== "guess" ||
+            api.backup.game.votes[own] != null
+          )
+            return;
+          relay.send({ kind: "action", action: pendingVote }, leader);
+          setTimeout(submit, 2100);
+        }
+        submit();
+      };
       relay.send(
         {
           kind: "enter",
@@ -299,12 +446,19 @@ function pagesSocket(ticket, saved) {
         if (leader === relay.id) {
           announce();
           for (const [id, g] of guests) {
-            if (Date.now() - g.seen > 9000) {
+            if (Date.now() - g.seen > 12500) {
               relay.send({ event: "reconnect" }, id);
               drop(id);
             }
           }
-        } else if (Date.now() - seen > 9000) recover();
+        } else if (Date.now() - seen > 10500) recover();
+        else if (Date.now() - seen > 4800 && renewed < seen) {
+          // A missed heartbeat can be local to this guest. Check for the
+          // current host on a fresh socket before considering an election.
+          renewed = Date.now();
+          relay.renew();
+          relay.send({ kind: "hello" });
+        }
       }, 2200);
     } catch {
       if (active()) recover();

@@ -100,6 +100,20 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     c = await browser.newPage();
   const errors = [];
   const frames = [];
+  const stage = (name) => t.diagnostic(name);
+  const allAt = async (phase, ...pages) => {
+    await Promise.all(
+      pages.map((page) =>
+        page.waitForFunction(
+          (phase) =>
+            state?.phase === phase && !document.querySelector("#room").inert,
+          phase,
+          { timeout: 15000 },
+        ),
+      ),
+    );
+    stage(phase);
+  };
   // Pages must work without the former signaling service or WebRTC.
   if (process.env.GAME_URL) {
     for (const page of [a, b, c]) {
@@ -130,7 +144,10 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   for (const page of [a, b, c])
     page.on("pageerror", (err) => errors.push(err.message));
   const click = (p, text) =>
-    p.getByRole("button", { name: text }).first().click({ timeout: 7000 });
+    p
+      .getByRole("button", { name: text })
+      .first()
+      .click({ timeout: process.env.GAME_URL ? 15000 : 7000 });
   async function enter(p, name) {
     p.setDefaultTimeout(process.env.GAME_URL ? 25000 : 5000);
     await p.fill("#player", name);
@@ -141,7 +158,35 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
       await p.locator("body").innerText(),
     );
   }
+  async function denied(page, name, reason) {
+    await page.fill("#player", name);
+    await page.click("#enter");
+    const toast = page
+      .locator(".tst-toast")
+      .filter({ hasText: reason })
+      .first();
+    await toast.waitFor({ timeout: 15000 });
+    assert(await page.locator("#entry").isVisible());
+    await toast.locator("button").click();
+  }
   await a.goto(url);
+  await click(a, "Как играть");
+  for (const summary of await a.locator("#rules summary").all()) {
+    await summary.click();
+    if (!(await summary.evaluate((el) => el.parentElement.open)))
+      await summary.click();
+    assert(await summary.evaluate((el) => el.parentElement.open));
+  }
+  assert.match(
+    await a.locator("#rules details[open]").innerText(),
+    /Ведущий за подсказку очков не получает/,
+  );
+  await a.click("#rules .close");
+  await a.click("#sound");
+  await a.reload();
+  assert.equal(await a.getAttribute("#sound", "aria-pressed"), "false");
+  await a.click("#sound");
+  stage("help and sound preference");
   if (process.env.GAME_URL) {
     const assets = await a
       .locator('link[rel="stylesheet"], script[src]')
@@ -161,9 +206,32 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     "1000",
   );
   await a.click("#create");
+  await a.fill("#roomTitle", "Игра");
   await enter(a, "Аня");
+  assert.equal(await a.innerText(".bar h2"), "Игра");
+  // Exercise both clipboard paths without changing the user's clipboard.
+  await a.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.copied = text;
+        },
+      },
+    }),
+  );
+  await a.click("#copy");
+  assert.equal(await a.evaluate(() => window.copied), a.url());
+  await a.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw Error("blocked");
+    };
+  });
+  await a.click("#copy");
+  assert.equal(await a.inputValue("#manualLink"), a.url());
+  await a.click("#manual .close");
   assert((await a.locator("article .wheel").boundingBox()).width > 1100);
   await click(a, "Настройки");
+  await a.fill("#newTitle", "Компания");
   await click(a, "Увеличить");
   await click(a, "Сохранить");
   await a.waitForFunction(() => state.limit === 9);
@@ -172,7 +240,22 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
   await b.goto(a.url());
+  await denied(b, "Аня", "имя занято");
   await enter(b, "Борис");
+  assert.equal(await b.innerText(".bar h2"), "Компания");
+  assert.equal(await b.locator(".kick, [aria-label=Настройки]").count(), 0);
+  await click(a, "Настройки");
+  for (let i = 0; i < 8; i++) await click(a, "Уменьшить");
+  assert.equal(await a.inputValue("#capacity"), "2");
+  await click(a, "Сохранить");
+  await b.waitForFunction(() => state.limit === 2);
+  await c.goto(a.url());
+  await denied(c, "Вера", "Все места заняты");
+  await click(a, "Настройки");
+  await click(a, "Увеличить");
+  await click(a, "Сохранить");
+  await b.waitForFunction(() => state.limit === 3);
+  stage("invitation, duplicate name, settings and capacity");
   const touch = await b.context().newCDPSession(b);
   await dragPart(b, "lever", 1000, 0, touch);
   assert.equal(
@@ -189,8 +272,8 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     await b.locator("article .wheel").getAttribute("data-closed"),
     "false",
   );
-  await c.goto(a.url());
   await enter(c, "Вера");
+  await allAt("wait", a, b, c);
   async function refresh(page) {
     const id = await page.evaluate(() => state.self);
     await page.reload();
@@ -200,8 +283,15 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   }
 
   await click(a, "Начать игру");
+  await allAt("choose", a, b, c);
   await a.waitForSelector("#left");
+  await a.fill("#left", "День");
+  await a.fill("#right", "день");
+  await click(a, "Крутить шкалу");
+  assert.equal(await a.getAttribute("#right", "aria-invalid"), "true");
+  await a.fill("#right", "Ночь");
   await dragPart(a, "disk", 500, 680);
+  await allAt("hint", a, b, c);
   await b.waitForFunction(() => state.phase === "hint");
   assert.equal(await b.evaluate(() => state.target), null);
   await a.waitForFunction(() => state.phase === "hint");
@@ -248,6 +338,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   assert.equal(await a.evaluate(() => state.target), n);
   await a.waitForFunction(() => state.players.every((p) => !p.offline));
   await click(a, "Открыть голосование");
+  await allAt("guess", a, b, c);
   await a.waitForFunction(() => state.phase === "guess");
   assert.equal(await a.locator("article .gear-grip.grip").count(), 0);
   for (const page of [b, c]) {
@@ -308,11 +399,13 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   assert(Math.abs(Number(await needle.getAttribute("aria-valuenow")) - n) < 4);
   await click(c, "Подтвердить ответ");
+  await allAt("result", a, b, c);
   await a.waitForFunction(() => state.phase === "result");
   assert.deepEqual(
     await a.evaluate(() => state.players.map((p) => p.score)),
-    [4, 3, 4],
+    [0, 3, 4],
   );
+  assert.equal(await a.locator(".mine .gain, .earned").count(), 0);
   await b.waitForSelector("article .fan");
   const other = b.locator(".show-arrow").last();
   await other.click();
@@ -337,12 +430,69 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   const link = a.url();
   await a.locator(".kick").last().click();
+  await click(a, "Нет");
+  assert.equal(await a.locator(".person").count(), 3);
+  await a.locator(".kick").last().click();
   await click(a, "Да");
   await b.waitForFunction(() => state.players.length === 2);
   await a.waitForFunction(() => state.players.length === 2);
   assert.notEqual(a.url(), link);
   await c.waitForSelector("#home");
+  const replaced = a.url();
+  assert.equal(b.url(), replaced);
+  await c.reload();
+  await c.goto(link);
+  await denied(
+    c,
+    "Гриша",
+    process.env.GAME_URL ? "Комната не отвечает" : "Комната закрыта",
+  );
+  stage("kick, cancel and invalidated link");
+  await click(a, "Начать игру");
+  await click(a, "Крутить шкалу");
+  await c.goto(replaced);
+  await denied(c, "Гриша", "Идёт ход");
+  await click(a, "Открыть голосование");
+  await allAt("guess", a, b);
+  const target = await a.evaluate(() => state.target);
+  const spot = await point(b, target);
+  await b.mouse.click(spot.x, spot.y);
+  await click(b, "Подтвердить ответ");
+  await allAt("result", a, b);
+  for (const page of [a, b])
+    assert.deepEqual(
+      await page.evaluate(() => state.players.map((p) => p.score)),
+      [0, 4],
+    );
+  stage("two-player round and late entry");
+  await enter(c, "Гриша");
+  await click(a, "Следующий ход");
+  await click(b, "Крутить шкалу");
+  await click(b, "Открыть голосование");
+  await allAt("guess", a, b, c);
+  await click(a, "Подтвердить ответ");
+  await b.waitForFunction(() => state.players[0].ready);
+  await a.locator(".kick").last().click();
+  await click(a, "Да");
+  await c.waitForSelector("#home");
+  await allAt("result", a, b);
+  assert.equal(await b.evaluate(() => state.players[1].score), 4);
+  await click(a, "Следующий ход");
+  await click(a, "Крутить шкалу");
+  await allAt("hint", a, b);
+  await click(a, "Открыть голосование");
+  await click(b, "Подтвердить ответ");
+  await click(a, "Следующий ход");
+  await click(b, "Крутить шкалу");
+  await allAt("hint", a, b);
+  await a.locator(".kick").first().click();
+  await click(a, "Да");
+  await b.waitForSelector("#home");
+  await allAt("wait", a);
+  stage("kick the remaining voter and the current lead");
   const newLink = a.url();
+  await b.goto(newLink);
+  await enter(b, "Борис");
   await c.goto(newLink);
   await enter(c, "Гриша");
   await click(a, "Начать игру");
@@ -400,7 +550,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
           frame.includes(value),
         ),
       );
-      const [from, to, seq, iv, body] = JSON.parse(frame);
+      const [from, to, seq, , iv, body] = JSON.parse(frame);
       assert(from && Number.isSafeInteger(seq) && typeof to === "string");
       assert.equal(Buffer.from(iv, "base64").length, 12);
       assert(Buffer.from(body, "base64").length > 16);
@@ -478,6 +628,45 @@ test("a guest can take over without seeing other players' hidden answers", () =>
   assert.equal(lead.state.phase, "result");
   assert.deepEqual(
     lead.state.players.map((p) => p.score),
-    [8, 8, 7],
+    [4, 8, 7],
   );
+});
+
+test("only correct guesses score, even with two players and a change of lead", () => {
+  const { randomUUID } = require("node:crypto");
+  const connect = require("./game")(scoring, randomUUID, () => 500);
+  let state;
+  const a = connect(
+    "a",
+    (event, data) => {
+      if (event === "state") state = data;
+    },
+    () => {},
+    "first",
+  );
+  const b = connect(
+    "b",
+    () => {},
+    () => {},
+    "second",
+  );
+  a.action({ type: "create", name: "A" });
+  b.action({ type: "join", code: state.code, name: "B" });
+  for (const [lead, player, value, scores] of [
+    [a, b, 500, [0, 4]],
+    [b, a, 100, [0, 4]],
+    [a, b, 585, [0, 6]],
+    [b, a, 550, [3, 6]],
+  ]) {
+    a.action({ type: "next" });
+    lead.action({ type: "spin", left: "L", right: "R" });
+    lead.action({ type: "hint" });
+    player.action({ type: "vote", value });
+    assert.equal(state.phase, "result");
+    assert.deepEqual(
+      state.players.map((p) => p.score),
+      scores,
+    );
+    assert.equal(state.points[state.lead] ?? 0, 0);
+  }
 });
