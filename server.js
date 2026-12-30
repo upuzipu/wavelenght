@@ -13,7 +13,7 @@ const server = http.createServer((req, res) => {
     "/wheel.js": "text/javascript",
     "/ui.js": "text/javascript",
     ...Object.fromEntries(
-      ["tooth", "roll", "slide", "stop"].map((name) => [
+      ["tooth", "roll", "open", "close"].map((name) => [
         "/" + name + ".wav",
         "audio/wav",
       ]),

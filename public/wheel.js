@@ -201,7 +201,7 @@ function unlockSound() {
     sound = new AudioContext();
     master = sound.createGain();
     master.connect(sound.destination);
-    for (const name of ["tooth", "roll", "slide", "stop"]) {
+    for (const name of ["tooth", "roll", "open", "close"]) {
       fetch("./" + name + ".wav")
         .then((r) => r.arrayBuffer())
         .then((bytes) => sound.decodeAudioData(bytes))
@@ -220,7 +220,7 @@ soundButton.onclick = () => {
   if (master) master.gain.value = muted ? 0 : 1;
   if (!muted) {
     unlockSound();
-    playEffect("stop", 0.45, 1);
+    playEffect("tooth", 0.18);
   }
 };
 function playEffect(name, volume, pitch = 1, interval = 0.024) {
@@ -262,8 +262,7 @@ function setRotor(svg, angle) {
   const travel = Math.abs(angle - angleOf(rotor));
   if (travel > 3)
     playEffect("roll", 0.45, 0.85 + Math.min(travel, 12) / 30, 0.135);
-  if (tooth(angle) !== tooth(angleOf(rotor)))
-    playEffect("tooth", travel > 3 ? 0.12 : 0.23);
+  else if (tooth(angle) !== tooth(angleOf(rotor))) playEffect("tooth", 0.23);
   rotate(rotor, angle);
 }
 function animatePart(svg, duration, draw) {
@@ -283,13 +282,12 @@ function animatePart(svg, duration, draw) {
     frame(start);
   });
 }
-async function shutter(svg, from, to) {
-  if (Math.abs(to - from) > 45 && !reducedMotion())
-    playEffect("slide", 0.19, 1, 0.3);
+async function shutter(svg, from, to, original = from) {
   await animatePart(svg, (520 * Math.abs(to - from)) / 180, (t) => {
     setShutter(svg, from + (to - from) * t * t * (3 - 2 * t));
   });
-  if (svg.isConnected) playEffect("stop", 0.64, to === 0 ? 0.89 : 1.04);
+  if (svg.isConnected && original !== to)
+    playEffect(to === 0 ? "close" : "open", 0.52);
 }
 async function spinDisk(svg, from, direction) {
   await animatePart(svg, 1450, (t) => {
@@ -417,7 +415,6 @@ function bindMechanism(svg, { target, startSpin, onTurn, onCover } = {}) {
           const height = Math.max(0, -point.y);
           const reach = Math.max(radius - height, Math.hypot(point.x, height));
           const angle = (Math.acos(-point.x / reach) * 180) / Math.PI;
-          playEffect("slide", 0.16, 1.1, 0.3);
           setShutter(svg, angle);
         } else {
           if (Math.hypot(point.x, point.y) < 40) return;
@@ -448,7 +445,7 @@ function bindMechanism(svg, { target, startSpin, onTurn, onCover } = {}) {
             }
             if (!moved) return activate(name);
             if (el === lever)
-              return settleCover(angleOf(lever) >= 90 ? 180 : 0);
+              return settleCover(angleOf(lever) >= 90 ? 180 : 0, start);
             if (Math.abs(delta) < 1) {
               turn(start, 0);
               return;
@@ -492,9 +489,9 @@ function bindMechanism(svg, { target, startSpin, onTurn, onCover } = {}) {
     describe();
     lock(false);
   }
-  async function settleCover(to) {
+  async function settleCover(to, original) {
     lock(true);
-    await shutter(svg, angleOf(lever), to);
+    await shutter(svg, angleOf(lever), to, original);
     describe();
     lock(false);
   }

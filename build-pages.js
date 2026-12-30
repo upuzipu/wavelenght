@@ -11,10 +11,10 @@ for (const file of [
   "wheel.js",
   "scoring.js",
   "style.css",
-  "stop.wav",
+  "close.wav",
   "tooth.wav",
   "roll.wav",
-  "slide.wav",
+  "open.wav",
 ])
   copy("public/" + file);
 for (const file of [

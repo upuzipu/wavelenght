@@ -42,3 +42,5 @@ npm start
 ## Лицензии
 
 [MIT](LICENSE). Условия использования адаптированных компонентов Bencho приведены в [BENCHO-LICENSE.txt](BENCHO-LICENSE.txt). Статическая сборка включает лицензию Manrope.
+
+Звуки механизма собраны в sfx-skill из записей CC0 на Freesound — [трещотка](https://freesound.org/people/mickyman5000/sounds/340577/) от mickyman5000 и два удара по пластику от newagesoup ([открытие](https://freesound.org/people/newagesoup/sounds/369092/), [закрытие](https://freesound.org/people/newagesoup/sounds/369107/)).

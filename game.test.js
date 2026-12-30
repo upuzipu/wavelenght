@@ -39,6 +39,18 @@ async function dragPart(page, part, from, to, touch) {
   await page.waitForFunction(
     () => !document.querySelector("article .wheel").dataset.busy,
   );
+  if (part === "lever")
+    await page.evaluate(() => {
+      window.leverSounds = [];
+      const original = playEffect;
+      playEffect = (name, ...args) => {
+        window.leverSounds.push(name);
+        original(name, ...args);
+      };
+      window.restoreEffect = () => {
+        playEffect = original;
+      };
+    });
   const radius = part === "lever" ? 246 : 260;
   const start = await point(page, from, radius);
   const end = await point(page, to, radius);
@@ -72,11 +84,21 @@ async function dragPart(page, part, from, to, touch) {
   else await page.mouse.move(end.x, end.y);
   // Pause the finger before release to avoid adding momentum.
   await page.waitForTimeout(120);
+  if (part === "lever")
+    assert.deepEqual(await page.evaluate(() => window.leverSounds), []);
   if (touch) await dispatch("touchEnd");
   else await page.mouse.up();
   await page.waitForFunction(
     () => !document.querySelector("article .wheel").dataset.busy,
   );
+  if (part === "lever")
+    assert.deepEqual(
+      await page.evaluate(() => {
+        window.restoreEffect();
+        return window.leverSounds;
+      }),
+      [to === 0 ? "close" : "open"],
+    );
 }
 test("private round, pointer and touch controls, scoring and rollback", async (t) => {
   let url = process.env.GAME_URL;
