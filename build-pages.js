@@ -5,7 +5,17 @@ const output = "dist";
 fs.mkdirSync(output, { recursive: true });
 const copy = (file, name = path.basename(file)) =>
   fs.copyFileSync(file, path.join(output, name));
-for (const file of ["app.js", "ui.js", "wheel.js", "scoring.js", "style.css"])
+for (const file of [
+  "app.js",
+  "ui.js",
+  "wheel.js",
+  "scoring.js",
+  "style.css",
+  "stop.wav",
+  "tooth.wav",
+  "roll.wav",
+  "slide.wav",
+])
   copy("public/" + file);
 for (const file of [
   "game.js",

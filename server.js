@@ -12,6 +12,12 @@ const server = http.createServer((req, res) => {
     "/scoring.js": "text/javascript",
     "/wheel.js": "text/javascript",
     "/ui.js": "text/javascript",
+    ...Object.fromEntries(
+      ["tooth", "roll", "slide", "stop"].map((name) => [
+        "/" + name + ".wav",
+        "audio/wav",
+      ]),
+    ),
     "/style.css": "text/css",
   }[path];
   if (!type && !/^\/(latin|cyrillic)\.woff2$/.test(path))

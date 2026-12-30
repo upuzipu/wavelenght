@@ -131,7 +131,7 @@ function bindWheel(svg, onChange) {
   function set(n, notify = true) {
     const value = Math.max(0, Math.min(scoring.max, Math.round(n)));
     if (notify && Math.floor(value / 50) !== Math.floor(get() / 50))
-      clickSound(0.45, 0.82);
+      playEffect("tooth", 0.1, 0.82);
     svg.setAttribute("aria-valuenow", value);
     svg.setAttribute(
       "aria-valuetext",
@@ -181,11 +181,10 @@ function bindWheel(svg, onChange) {
     }
   };
 }
-// A short impact with two damped resonances. Use the same sample at a
-// lower pitch for the shutter stops and at a higher pitch for each tooth.
-let sound,
-  impact,
-  lastClick = -1;
+// Original mechanical effects rendered with sfx-skill.
+const effects = new Map(),
+  lastPlayed = new Map();
+let sound, master;
 const soundButton = document.getElementById("sound");
 function soundSetting(enabled) {
   soundButton.setAttribute("aria-pressed", enabled);
@@ -200,18 +199,14 @@ function unlockSound() {
     return;
   if (!sound) {
     sound = new AudioContext();
-    impact = sound.createBuffer(
-      1,
-      Math.ceil(sound.sampleRate * 0.065),
-      sound.sampleRate,
-    );
-    const samples = impact.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) {
-      const t = i / sound.sampleRate;
-      samples[i] =
-        0.4 * (Math.random() * 2 - 1) * Math.exp(-t * 530) +
-        0.29 * Math.sin(t * 4650) * Math.exp(-t * 105) +
-        0.21 * Math.sin(t * 10900) * Math.exp(-t * 260);
+    master = sound.createGain();
+    master.connect(sound.destination);
+    for (const name of ["tooth", "roll", "slide", "stop"]) {
+      fetch("./" + name + ".wav")
+        .then((r) => r.arrayBuffer())
+        .then((bytes) => sound.decodeAudioData(bytes))
+        .then((buffer) => effects.set(name, buffer))
+        .catch(() => console.warn("Не удалось загрузить звук", name));
     }
   }
   if (sound.state === "suspended") sound.resume();
@@ -222,26 +217,31 @@ soundButton.onclick = () => {
   const muted = soundButton.getAttribute("aria-pressed") === "true";
   localStorage.setItem("mute", muted ? "1" : "0");
   soundSetting(!muted);
+  if (master) master.gain.value = muted ? 0 : 1;
   if (!muted) {
     unlockSound();
-    clickSound(1, 0.8);
+    playEffect("stop", 0.45, 1);
   }
 };
-function clickSound(volume, pitch) {
+function playEffect(name, volume, pitch = 1, interval = 0.024) {
   if (
     soundButton.getAttribute("aria-pressed") !== "true" ||
     sound?.state !== "running" ||
     document.hidden
   )
     return;
-  if (sound.currentTime - lastClick < 0.015) return;
-  lastClick = sound.currentTime;
+  if (
+    !effects.has(name) ||
+    sound.currentTime - (lastPlayed.get(name) ?? -1) < interval
+  )
+    return;
+  lastPlayed.set(name, sound.currentTime);
   const source = sound.createBufferSource(),
     gain = sound.createGain();
-  source.buffer = impact;
+  source.buffer = effects.get(name);
   source.playbackRate.value = pitch * (0.97 + 0.06 * Math.random());
-  gain.gain.value = volume * 0.42;
-  source.connect(gain).connect(sound.destination);
+  gain.gain.value = volume;
+  source.connect(gain).connect(master);
   source.start();
 }
 
@@ -259,7 +259,11 @@ function setShutter(svg, angle) {
 function setRotor(svg, angle) {
   const rotor = svg.querySelector(".rotor");
   const tooth = (n) => Math.round((n * toothCount) / 360);
-  if (tooth(angle) !== tooth(angleOf(rotor))) clickSound(0.61, 1);
+  const travel = Math.abs(angle - angleOf(rotor));
+  if (travel > 3)
+    playEffect("roll", 0.45, 0.85 + Math.min(travel, 12) / 30, 0.135);
+  if (tooth(angle) !== tooth(angleOf(rotor)))
+    playEffect("tooth", travel > 3 ? 0.12 : 0.23);
   rotate(rotor, angle);
 }
 function animatePart(svg, duration, draw) {
@@ -280,10 +284,12 @@ function animatePart(svg, duration, draw) {
   });
 }
 async function shutter(svg, from, to) {
+  if (Math.abs(to - from) > 45 && !reducedMotion())
+    playEffect("slide", 0.19, 1, 0.3);
   await animatePart(svg, (520 * Math.abs(to - from)) / 180, (t) => {
     setShutter(svg, from + (to - from) * t * t * (3 - 2 * t));
   });
-  if (svg.isConnected) clickSound(1.3, to === 0 ? 0.55 : 0.65);
+  if (svg.isConnected) playEffect("stop", 0.64, to === 0 ? 0.89 : 1.04);
 }
 async function spinDisk(svg, from, direction) {
   await animatePart(svg, 1450, (t) => {
@@ -411,6 +417,7 @@ function bindMechanism(svg, { target, startSpin, onTurn, onCover } = {}) {
           const height = Math.max(0, -point.y);
           const reach = Math.max(radius - height, Math.hypot(point.x, height));
           const angle = (Math.acos(-point.x / reach) * 180) / Math.PI;
+          playEffect("slide", 0.16, 1.1, 0.3);
           setShutter(svg, angle);
         } else {
           if (Math.hypot(point.x, point.y) < 40) return;

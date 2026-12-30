@@ -1041,11 +1041,11 @@ article > .lbi {
 }
 .poles strong:first-child,
 .poles span:first-child {
-  color: #ff907e;
+  color: #90caff;
 }
 .poles strong:last-child,
 .poles span:last-child {
-  color: #90caff;
+  color: #ff907e;
 }
 @media (max-width: 480px) {
   .topic-picker {

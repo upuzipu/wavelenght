@@ -205,6 +205,14 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     await a.locator("#demo .wheel").getAttribute("aria-valuenow"),
     "1000",
   );
+  assert.equal(await a.evaluate(() => new Set(topics).size), 500);
+  assert(
+    await a.evaluate(() =>
+      Object.values(decks).every(
+        (d) => d.length === 50 && d.every((t) => t.length <= 64),
+      ),
+    ),
+  );
   await a.click("#create");
   await a.fill("#roomTitle", "Игра");
   await enter(a, "Аня");
@@ -312,7 +320,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
     assert.equal(await page.innerText(".round-topic"), "Места для отдыха");
     assert.deepEqual(
       await page.locator("article .poles strong").allTextContents(),
-      ["Горячо", "Холодно"],
+      ["Холодно", "Горячо"],
     );
   }
   await b.waitForFunction(() => state.phase === "hint");
