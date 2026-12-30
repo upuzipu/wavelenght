@@ -236,17 +236,11 @@ function createGame(scoring, randomUUID, randomInt) {
           r.previous = null;
           break;
         case "spin":
-          if (
-            !lead ||
-            g.phase !== "choose" ||
-            !clean(a.left) ||
-            !clean(a.right) ||
-            clean(a.left) === clean(a.right)
-          )
-            return error("Укажите два разных полюса");
+          if (!lead || g.phase !== "choose") return;
+          if (!clean(a.topic, 64))
+            return error("Введи тему или вытяни карточку");
           Object.assign(g, {
-            left: clean(a.left),
-            right: clean(a.right),
+            topic: clean(a.topic, 64),
             phase: "hint",
             target: randomInt(scoring.margin, scoring.max - scoring.margin + 1),
           });

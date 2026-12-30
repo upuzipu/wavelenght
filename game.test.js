@@ -284,14 +284,37 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
 
   await click(a, "Начать игру");
   await allAt("choose", a, b, c);
-  await a.waitForSelector("#left");
-  await a.fill("#left", "День");
-  await a.fill("#right", "день");
   await click(a, "Крутить шкалу");
-  assert.equal(await a.getAttribute("#right", "aria-invalid"), "true");
-  await a.fill("#right", "Ночь");
+  assert.equal(await a.getAttribute("#topic", "aria-invalid"), "true");
+  for (const name of [
+    "Фильмы",
+    "Музыка",
+    "Лига легенд",
+    "Видеоигры",
+    "Сериалы",
+    "Еда",
+  ]) {
+    await a.selectOption("#category", { label: name });
+    const first = await a.inputValue("#topic");
+    assert(first);
+    await a.click("#draw");
+    assert.notEqual(await a.inputValue("#topic"), first);
+    assert(
+      await a.evaluate(() =>
+        decks[$("category").value].includes($("topic").value),
+      ),
+    );
+  }
+  await a.fill("#topic", "Места для отдыха");
   await dragPart(a, "disk", 500, 680);
   await allAt("hint", a, b, c);
+  for (const page of [a, b, c]) {
+    assert.equal(await page.innerText(".round-topic"), "Места для отдыха");
+    assert.deepEqual(
+      await page.locator("article .poles strong").allTextContents(),
+      ["Горячо", "Холодно"],
+    );
+  }
   await b.waitForFunction(() => state.phase === "hint");
   assert.equal(await b.evaluate(() => state.target), null);
   await a.waitForFunction(() => state.phase === "hint");
@@ -449,6 +472,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   );
   stage("kick, cancel and invalidated link");
   await click(a, "Начать игру");
+  await a.click("#draw");
   await click(a, "Крутить шкалу");
   await c.goto(replaced);
   await denied(c, "Гриша", "Идёт ход");
@@ -467,6 +491,7 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   stage("two-player round and late entry");
   await enter(c, "Гриша");
   await click(a, "Следующий ход");
+  await b.click("#draw");
   await click(b, "Крутить шкалу");
   await click(b, "Открыть голосование");
   await allAt("guess", a, b, c);
@@ -478,11 +503,13 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await allAt("result", a, b);
   assert.equal(await b.evaluate(() => state.players[1].score), 4);
   await click(a, "Следующий ход");
+  await a.click("#draw");
   await click(a, "Крутить шкалу");
   await allAt("hint", a, b);
   await click(a, "Открыть голосование");
   await click(b, "Подтвердить ответ");
   await click(a, "Следующий ход");
+  await b.click("#draw");
   await click(b, "Крутить шкалу");
   await allAt("hint", a, b);
   await a.locator(".kick").first().click();
@@ -496,11 +523,13 @@ test("private round, pointer and touch controls, scoring and rollback", async (t
   await c.goto(newLink);
   await enter(c, "Гриша");
   await click(a, "Начать игру");
+  await a.click("#draw");
   await click(a, "Крутить шкалу");
   await click(a, "Открыть голосование");
   await click(b, "Подтвердить ответ");
   await click(c, "Подтвердить ответ");
   await click(a, "Следующий ход");
+  await b.click("#draw");
   await click(b, "Крутить шкалу");
   await click(b, "Открыть голосование");
   await c.waitForSelector('article [role="slider"]');
@@ -586,13 +615,13 @@ test("a guest can take over without seeing other players' hidden answers", () =>
   const code = a.state.code;
   for (const p of [b, c, d]) p.send("join", { code, name: p.id });
   a.send("next");
-  a.send("spin", { left: "L", right: "R" });
+  a.send("spin", { topic: "Кино" });
   a.send("hint");
   b.send("vote", { value: 600 });
   c.send("vote", { value: 600 });
   d.send("vote", { value: 600 });
   a.send("next"); // B leads. C will take over without a copy of the target.
-  b.send("spin", { left: "L", right: "R" });
+  b.send("spin", { topic: "Кино" });
   const roundId = b.state.roundId;
   a.send("turn", { roundId, target: 300 });
   b.send("turn", { roundId: "old", target: 300 });
@@ -659,7 +688,7 @@ test("only correct guesses score, even with two players and a change of lead", (
     [b, a, 550, [3, 6]],
   ]) {
     a.action({ type: "next" });
-    lead.action({ type: "spin", left: "L", right: "R" });
+    lead.action({ type: "spin", topic: "Кино" });
     lead.action({ type: "hint" });
     player.action({ type: "vote", value });
     assert.equal(state.phase, "result");

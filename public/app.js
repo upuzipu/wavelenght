@@ -6,11 +6,11 @@ const esc = (s) =>
     .replaceAll('"', "&quot;");
 setupFields(document);
 const setCapacity = setupCapacity();
-let demoTarget = 763;
+let demoTarget = 237;
 $("demo").innerHTML = wheel({
   key: "demo",
   target: demoTarget,
-  position: 722,
+  position: 278,
   interactive: true,
 });
 const demoWheel = document.querySelector("#demo .wheel");
@@ -73,12 +73,143 @@ function configure() {
   setCapacity(state.limit);
   $("settings").showModal();
 }
+const decks = {
+  Фильмы: [
+    "Фильмы для свидания",
+    "Страшные фильмы",
+    "Фильмы с неожиданным финалом",
+    "Фильмы, которые хочется пересматривать",
+    "Фильмы для всей семьи",
+    "Фильмы с крутыми погонями",
+    "Фильмы, над которыми плачут",
+    "Фильмы с запоминающимся злодеем",
+    "Фильмы для просмотра в кинотеатре",
+    "Фильмы, которым нужно продолжение",
+  ],
+  Музыка: [
+    "Песни для караоке",
+    "Музыка для тренировки",
+    "Песни для медленного танца",
+    "Музыка для ночной поездки",
+    "Песни, которые знают все",
+    "Музыка для учёбы",
+    "Песни для первого свидания",
+    "Музыка для будильника",
+    "Песни, которые заедают в голове",
+    "Группы с яркими концертами",
+  ],
+  "Лига легенд": [
+    "Чемпионы для новичка",
+    "Чемпионы для игры в одиночку",
+    "Самые раздражающие противники",
+    "Чемпионы с трудными комбо",
+    "Чемпионы с красивыми скинами",
+    "Чемпионы для спасения союзника",
+    "Чемпионы с сильным ультимейтом",
+    "Чемпионы для игры в лесу",
+    "Чемпионы, которых стоит банить",
+    "Чемпионы для весёлого ARAM",
+  ],
+  Видеоигры: [
+    "Игры для компании",
+    "Игры, в которых легко сгореть",
+    "Игры для слабого ноутбука",
+    "Игры с захватывающим сюжетом",
+    "Игры с трудными боссами",
+    "Игры, где теряешь счёт времени",
+    "Игры для спокойного вечера",
+    "Игры с красивым миром",
+    "Игры для первого стрима",
+    "Игры, которые заслуживают ремейк",
+  ],
+  Сериалы: [
+    "Сериалы на один вечер",
+    "Сериалы с удачным финалом",
+    "Сериалы, которые затягивают с первой серии",
+    "Сериалы для фонового просмотра",
+    "Сериалы с лучшими шутками",
+    "Сериалы, где страшно за героев",
+    "Сериалы с лишними сезонами",
+    "Сериалы для просмотра с родителями",
+    "Сериалы с классной заставкой",
+    "Сериалы с неожиданными поворотами",
+  ],
+  Еда: [
+    "Острые блюда",
+    "Идеальный завтрак",
+    "Еда для похода",
+    "Начинки для пиццы",
+    "Еда, которую сложно приготовить",
+    "Еда для ночного перекуса",
+    "Еда, которую неудобно есть на свидании",
+    "Сладкие десерты",
+    "Еда с сильным запахом",
+    "Еда, которая вкуснее на следующий день",
+  ],
+  Путешествия: [
+    "Города для выходных",
+    "Места для отдыха зимой",
+    "Вещи, которые нужны в самолёте",
+    "Места для красивых фотографий",
+    "Страны для гастротура",
+    "Вещи, которые легко забыть дома",
+    "Места для отдыха без телефона",
+    "Места для медового месяца",
+    "Способы путешествовать дёшево",
+    "Сувениры, которые приятно получить",
+  ],
+  Спорт: [
+    "Опасные виды спорта",
+    "Спорт для дождливого дня",
+    "Спорт, за которым интересно следить",
+    "Спорт с дорогой экипировкой",
+    "Спорт для двоих",
+    "Утомительные упражнения",
+    "Спорт, где нужна гибкость",
+    "Спорт для пляжа",
+    "Спорт, где важен рост",
+    "Спорт, который легко освоить",
+  ],
+  Животные: [
+    "Животные, которых хочется обнять",
+    "Опасные животные",
+    "Шумные животные",
+    "Животные для маленькой квартиры",
+    "Животные, с которыми трудно ужиться",
+    "Животные, которые быстро бегают",
+    "Животные с необычной внешностью",
+    "Животные, которых сложно заметить",
+    "Умные животные",
+    "Животные с забавной походкой",
+  ],
+  Жизнь: [
+    "Подарки лучшему другу",
+    "Неловкие ситуации",
+    "Уважительные причины опоздать",
+    "Идеи для первого свидания",
+    "Бесполезные покупки",
+    "Раздражающие привычки",
+    "Вещи, без которых трудно прожить неделю",
+    "Странные места для сна",
+    "Способы испортить вечеринку",
+    "Занятия для ленивого воскресенья",
+  ],
+};
+const topics = Object.values(decks).flat();
+const poles =
+  '<div class="row poles"><strong>Горячо</strong><strong>Холодно</strong></div>';
+function drawTopic() {
+  const field = $("topic");
+  const pool = decks[$("category").value] || topics;
+  const options = pool.filter((t) => t !== field.value.trim());
+  field.value = options[Math.floor(Math.random() * options.length)];
+  field.dispatchEvent(new Event("input"));
+  $("draw").textContent = "Другая карточка";
+}
 function spin() {
-  const left = $("left").value.trim() || "Холодно";
-  const right = $("right").value.trim() || "Горячо";
-  if (left.toLowerCase() === right.toLowerCase())
-    return fieldError($("right"), "Выбери два разных полюса");
-  send("spin", { left, right });
+  const topic = $("topic").value.trim();
+  if (!topic) return fieldError($("topic"), "Введи тему или вытяни карточку");
+  send("spin", { topic });
 }
 function vote() {
   send("vote", {
@@ -175,8 +306,18 @@ function board(g, admin, lead, active) {
     return (
       info +
       (lead
-        ? `<h2>Выбери полюса</h2><div class="row"><input data-label="Холодно" id="left" maxlength="22"><input data-label="Горячо" id="right" maxlength="22"></div>${wheel()}<p>Потяни за зубцы, чтобы раскрутить диск</p>${button("Крутить шкалу", "spin()")}`
-        : "<h2>Ведущий выбирает полюса</h2>" + wheel())
+        ? `<h2>Выбери тему</h2>
+          <div class="topic-picker">
+            <input id="topic" data-label="Своя тема или карточка" maxlength="64">
+            <select id="category" aria-label="Категория карточек" onchange="drawTopic()">
+              <option value="">Все категории</option>
+              ${Object.keys(decks)
+                .map((name) => `<option>${name}</option>`)
+                .join("")}
+            </select>
+            <button id="draw" onclick="drawTopic()">Взять карточку</button>
+          </div>${wheel()}${poles}<p>Потяни за зубцы, чтобы раскрутить диск</p>${button("Крутить шкалу", "spin()")}`
+        : "<h2>Ведущий выбирает тему</h2>" + wheel() + poles)
     );
   const target = g.target;
   const position = result
@@ -200,8 +341,8 @@ function board(g, admin, lead, active) {
           : "Ждём подсказку";
   let content =
     info +
-    `<h2>${title}</h2>${wheel({ position, target, closed: !result, markers, interactive: active })}
-    <div class="row poles"><strong>${esc(g.left)}</strong><strong>${esc(g.right)}</strong></div>`;
+    `<div class="round-topic">${esc(g.topic || "")}</div><h2>${title}</h2>${wheel({ position, target, closed: !result, markers, interactive: active })}
+    ${poles}`;
   if (result) {
     if (!lead && g.points[g.self] != null) {
       const points = g.points[g.self];
@@ -311,7 +452,7 @@ socket.on("state", (g) => {
     article.innerHTML = board(g, admin, lead, active);
     const draft = !prev && saved?.draft;
     if (draft && draft.roundId === g.roundId && draft.phase === g.phase) {
-      for (const field of article.querySelectorAll("input"))
+      for (const field of article.querySelectorAll("input, select"))
         field.value = draft[field.id] || "";
       if (lead && draft.open && ["hint", "guess"].includes(g.phase))
         setShutter(article.querySelector(".wheel"), 180);
@@ -387,7 +528,9 @@ addEventListener("pagehide", () => {
       .querySelector("article .wheel")
       ?.getAttribute("aria-valuenow"),
   };
-  for (const field of document.querySelectorAll("article input"))
+  for (const field of document.querySelectorAll(
+    "article input, article select",
+  ))
     draft[field.id] = field.value;
   sessionStorage.setItem("room", JSON.stringify({ ...current, draft }));
 });
